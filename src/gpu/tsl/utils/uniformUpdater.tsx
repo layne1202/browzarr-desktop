@@ -59,8 +59,10 @@ export function uniformUpdater(){
     }, [colormap, bottomLeft, bottomRight, topLeft, resolution, mixMode])
     // ---ANIMATION --- //
     useEffect(()=>{
-        u.animateProg.value = animProg;
-    }, [animProg])
+        // Volume renders the full Z-axis simultaneously; never wrap-shift depth/time Z
+        // by the 2D LayerBar's animProg (which wrapped 1 m surface data to 5500 m).
+        u.animateProg.value = plotType === 'volume' ? 0 : animProg;
+    }, [animProg, plotType])
     // --- REPROJECTION --- //
     useEffect(()=>{
         u.remapTexture.value = remapTexture?? new THREE.DataTexture();
