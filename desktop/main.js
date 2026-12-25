@@ -175,12 +175,19 @@ function startBackend() {
 
 function stopBackend() {
   if (!backendProc) return;
+  const pid = backendProc.pid;
+  backendProc = null;
+  if (!pid) return;
   try {
-    backendProc.kill();
+    if (process.platform === "win32") {
+      // Kill PyInstaller onefile bootloader + child nc_server.exe tree cleanly
+      spawn("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true, stdio: "ignore" });
+    } else {
+      process.kill(pid);
+    }
   } catch {
     // ignore
   }
-  backendProc = null;
 }
 
 function getWindowIcon() {
