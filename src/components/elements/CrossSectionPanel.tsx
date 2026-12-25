@@ -254,11 +254,11 @@ export const CrossSectionPanel = () => {
   const [invertVert, setInvertVert] = useState<boolean | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{ hLabel: string; vLabel: string; val: string } | null>(null);
 
-  // Draggable & resizable state (null pos = default bottom-center above footer)
-  const [panelWidth, setPanelWidth] = useState(668);
+  // Draggable & resizable state (null pos = default bottom-right dock, clear of main plot, right toolbar & footer)
+  const [panelWidth, setPanelWidth] = useState(520);
   const [panelPos, setPanelPos] = useState<{ x: number; y: number } | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
-  const resizeRef = useRef<{ startX: number; origW: number } | null>(null);
+  const resizeRef = useRef<{ startX: number; origW: number; fromLeft: boolean } | null>(null);
 
   const autoInvertVert = useMemo(
     () => isDepthAxis(dimNames[zIdx], dimUnits[zIdx]),
@@ -888,16 +888,18 @@ export const CrossSectionPanel = () => {
     }
   };
 
-  // Corner resize handlers
-  const onResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  // Corner resize handlers (top-left when docked bottom-right, bottom-right when freely dragged)
+  const onResizePointerDown = (fromLeft: boolean) => (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
-    resizeRef.current = { startX: e.clientX, origW: panelWidth };
+    resizeRef.current = { startX: e.clientX, origW: panelWidth, fromLeft };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const onResizePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = resizeRef.current;
     if (!r) return;
-    const nextW = Math.max(420, Math.min(window.innerWidth - 32, r.origW + (e.clientX - r.startX)));
+    const dx = e.clientX - r.startX;
+    const maxW = r.fromLeft ? window.innerWidth - 96 : window.innerWidth - 32;
+    const nextW = Math.max(400, Math.min(maxW, r.fromLeft ? r.origW - dx : r.origW + dx));
     setPanelWidth(nextW);
   };
   const onResizePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -910,8 +912,8 @@ export const CrossSectionPanel = () => {
   if (!showCrossSection || !is3D) return null;
 
   const stylePos: React.CSSProperties = panelPos
-    ? { left: panelPos.x, top: panelPos.y, width: `min(${panelWidth}px, 94vw)` }
-    : { bottom: 68, left: "50%", transform: "translateX(-50%)", width: `min(${panelWidth}px, 92vw)` };
+    ? { left: panelPos.x, top: panelPos.y, width: `min(${panelWidth}px, calc(100vw - 32px))` }
+    : { bottom: 56, right: 78, width: `min(${panelWidth}px, calc(100vw - 96px))` };
 
   return (
     <div
@@ -919,12 +921,14 @@ export const CrossSectionPanel = () => {
       className="fixed z-[60] rounded-2xl border border-border bg-popover/95 backdrop-blur-xl shadow-2xl p-3 text-popover-foreground select-none animate-in fade-in duration-150"
       style={stylePos}
     >
-      {/* Draggable Apple-style segmented toolbar (single clean row) */}
+      {/* Draggable Apple-style segmented toolbar (double-click to re-dock bottom-right) */}
       <div
         className="flex items-center justify-between gap-1.5 mb-2.5 cursor-move flex-wrap sm:flex-nowrap"
         onPointerDown={onHeaderPointerDown}
         onPointerMove={onHeaderPointerMove}
         onPointerUp={onHeaderPointerUp}
+        onDoubleClick={() => setPanelPos(null)}
+        title={zh ? "拖拽移动；双击停靠右下角" : "Drag to move; double-click to dock bottom-right"}
       >
         <div className="flex flex-wrap items-center gap-1 min-w-0 flex-1">
           <GripHorizontal className="size-3.5 text-muted-foreground mr-0.5 shrink-0" />
@@ -1318,7 +1322,7 @@ export const CrossSectionPanel = () => {
       ) : (
         <canvas
           ref={canvasRef}
-          className="w-auto max-w-full h-auto max-h-[42vh] rounded-lg border border-border/50 cursor-crosshair block mx-auto"
+          className="w-auto max-w-full h-auto max-h-[38vh] rounded-lg border border-border/50 cursor-crosshair block mx-auto"
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setHoverInfo(null)}
         />
@@ -1362,19 +1366,34 @@ export const CrossSectionPanel = () => {
         </span>
       </div>
 
-      {/* Bottom-right resize handle */}
-      <div
-        className="absolute right-1.5 bottom-1.5 w-3.5 h-3.5 cursor-nwse-resize opacity-40 hover:opacity-90 transition-opacity"
-        onPointerDown={onResizePointerDown}
-        onPointerMove={onResizePointerMove}
-        onPointerUp={onResizePointerUp}
-        title={zh ? "拖拽缩放窗口" : "Drag to resize"}
-      >
-        <svg viewBox="0 0 12 12" className="w-full h-full stroke-muted-foreground" strokeWidth="1.5">
-          <line x1="3" y1="11" x2="11" y2="3" />
-          <line x1="7" y1="11" x2="11" y2="7" />
-        </svg>
-      </div>
+      {/* Corner resize handle: top-left when docked bottom-right, bottom-right when dragged freely */}
+      {panelPos === null ? (
+        <div
+          className="absolute left-1.5 top-1.5 w-3.5 h-3.5 cursor-nwse-resize opacity-40 hover:opacity-90 transition-opacity"
+          onPointerDown={onResizePointerDown(true)}
+          onPointerMove={onResizePointerMove}
+          onPointerUp={onResizePointerUp}
+          title={zh ? "向左拖拽放大窗口" : "Drag left to resize"}
+        >
+          <svg viewBox="0 0 12 12" className="w-full h-full stroke-muted-foreground" strokeWidth="1.5">
+            <line x1="1" y1="9" x2="9" y2="1" />
+            <line x1="1" y1="5" x2="5" y2="1" />
+          </svg>
+        </div>
+      ) : (
+        <div
+          className="absolute right-1.5 bottom-1.5 w-3.5 h-3.5 cursor-nwse-resize opacity-40 hover:opacity-90 transition-opacity"
+          onPointerDown={onResizePointerDown(false)}
+          onPointerMove={onResizePointerMove}
+          onPointerUp={onResizePointerUp}
+          title={zh ? "拖拽缩放窗口" : "Drag to resize"}
+        >
+          <svg viewBox="0 0 12 12" className="w-full h-full stroke-muted-foreground" strokeWidth="1.5">
+            <line x1="3" y1="11" x2="11" y2="3" />
+            <line x1="7" y1="11" x2="11" y2="7" />
+          </svg>
+        </div>
+      )}
     </div>
   );
 };

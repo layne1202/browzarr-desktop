@@ -44,7 +44,7 @@ export const MetadataModal = () => {
     useShallow((s) => ({ analysisMode: s.analysisMode, analysisArray: s.analysisArray }))
   );
 
-  const [tab, setTab] = useState<"structure" | "vars" | "allvars" | "global">("structure");
+  const [tab, setTab] = useState<"structure" | "vars" | "allvars" | "global">("vars");
   const [globalAttrs, setGlobalAttrs] = useState<Record<string, any> | null>(null);
   const [copied, setCopied] = useState(false);
 

@@ -27,8 +27,12 @@ const SliceOutline = ({ width, height, color }: { width: number; height: number;
 		];
 		return new THREE.BufferGeometry().setFromPoints(pts);
 	}, [width, height]);
-	const mat = useMemo(() => new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 }), [color]);
-	const lineObj = useMemo(() => new THREE.Line(geo, mat), [geo, mat]);
+	const mat = useMemo(() => new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false }), [color]);
+	const lineObj = useMemo(() => {
+		const line = new THREE.Line(geo, mat);
+		line.renderOrder = 3;
+		return line;
+	}, [geo, mat]);
 	useEffect(() => () => { geo.dispose(); mat.dispose(); }, [geo, mat]);
 	return <primitive object={lineObj} />;
 };
@@ -74,7 +78,7 @@ const OrthoSlicePlane = ({
 
 	return (
 		<group position={position} rotation={rotation}>
-			<mesh geometry={geo} material={material} />
+			<mesh geometry={geo} material={material} renderOrder={2} />
 			<SliceOutline width={w} height={h} color={frameColor} />
 		</group>
 	);

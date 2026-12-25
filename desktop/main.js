@@ -328,12 +328,16 @@ function buildAppMenu() {
       label: "帮助(&H)",
       submenu: [
         {
-          label: "Browzarr 在线文档",
-          click: () => shell.openExternal("https://browzarr.io/docs"),
+          label: "本仓库 GitHub (layne1202/browzarr-desktop)",
+          click: () => shell.openExternal("https://github.com/layne1202/browzarr-desktop"),
         },
         {
-          label: "GitHub 仓库",
+          label: "原始上游仓库 (EarthyScience/Browzarr)",
           click: () => shell.openExternal("https://github.com/EarthyScience/Browzarr"),
+        },
+        {
+          label: "Browzarr 上游文档",
+          click: () => shell.openExternal("https://browzarr.io/docs"),
         },
         { type: "separator" },
         {
@@ -344,12 +348,19 @@ function buildAppMenu() {
               title: "关于 Browzarr Desktop",
               message: "Browzarr Desktop v0.9.0",
               detail:
-                "基于 EarthyScience/Browzarr v0.9 与原生 Python netCDF4/HDF5 引擎构建。\n" +
+                "合著者 / 桌面版维护：layne1202\n" +
+                "仓库：https://github.com/layne1202/browzarr-desktop\n\n" +
+                "基于原始开源项目 EarthyScience/Browzarr v0.9 (Jeran Poehls, Apache-2.0) " +
+                "与原生 Python netCDF4/HDF5 引擎构建。\n" +
                 "本地 .nc 文件通过原生 C 库直接解码并流式传输二进制切片给 WebGPU 渲染。",
             });
           },
         },
       ],
+    },
+    {
+      label: "合著者：layne1202",
+      click: () => shell.openExternal("https://github.com/layne1202/browzarr-desktop"),
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));

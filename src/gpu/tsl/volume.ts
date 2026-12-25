@@ -1,11 +1,11 @@
 import {
-    abs, any, Break, ceil, clamp, EPSILON, float, floor, Fn, greaterThanEqual, If, int,
+    abs, any, Break, ceil, clamp, Discard, EPSILON, float, floor, Fn, greaterThanEqual, If, int,
     ivec3, lessThan, Loop, max, min, select, sign, uniform, uv, vec2, vec3, vec4
 } from 'three/tsl';
 import * as THREE from 'three/webgpu';
 import * as h from './utils/commonHelpers';
 import * as u from './utils/uniforms';
-import { rayVaryings, sampleDepthInterp } from './utils/volumeHelpers';
+import { isMissing, rayVaryings, sampleDepthInterp } from './utils/volumeHelpers';
 import { compositeAt, Traversal, VolumeMode, volumeShader } from './utils/compositors';
 
 export type VolumeTraversal = 'dda' | 'raymarch';
@@ -97,6 +97,7 @@ export const createOrthoSliceMaterial = (axis: 'x' | 'y' | 'z') => {
     const sliceOffset = uniform(float(0.5));
     const material = new THREE.NodeMaterial();
     material.transparent = true;
+    material.depthWrite = false;
     material.side = THREE.DoubleSide;
     material.colorNode = Fn(() => {
         const puv = uv();
@@ -119,8 +120,9 @@ export const createOrthoSliceMaterial = (axis: 'x' | 'y' | 'z') => {
             outColor.assign(h.sampleSurfaceColor(localCoord, textureIdx).color);
         }).Else(() => {
             const s = sampleDepthInterp(texCoord);
-            If(s.isNan, () => {
-                // Match 3D volume NaN visibility so slice planes never create opaque gray walls inside the cube
+            const missing = isMissing(s.val, s.isNan);
+            If(missing, () => {
+                // Match 3D volume NaN visibility so slice planes never create opaque walls or depth holes inside the cube
                 outColor.assign(vec4(u.nanColor, u.volumeNanAlpha));
             }).Else(() => {
                 const scaled = clamp(h.rescaler(s.val).mul(u.cScale).add(u.cOffset), 0.0, 0.995);
@@ -129,6 +131,8 @@ export const createOrthoSliceMaterial = (axis: 'x' | 'y' | 'z') => {
                 If(valid.not(), () => { outColor.assign(vec4(0.0)); });
             });
         });
+        // Discard fully transparent pixels (NaN / fillValue / clipped) so they never write color or depth
+        If(outColor.a.lessThanEqual(0.001), () => { Discard(); });
         return outColor;
     })();
     return { material, sliceOffset };
