@@ -61,5 +61,5 @@ npm run build
 
 ## License & Attribution
 
-- **Co-author / Desktop Fork Maintainer**: [`layne1202`](https://github.com/layne1202) ([`layne1202/browzarr-desktop`](https://github.com/layne1202/browzarr-desktop))
+- **Co-author / Desktop Fork Maintainer**: [`layne1202`](https://github.com/layne1202) ([`layne1202/pelagic`](https://github.com/layne1202/pelagic))
 - **Upstream Source**: Based on [EarthyScience/Browzarr](https://github.com/EarthyScience/Browzarr) (`v0.9`, commit `7b386fc`, by Jeran Poehls) under the Apache License 2.0 (see [LICENSE](./LICENSE)).

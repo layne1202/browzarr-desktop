@@ -30,7 +30,7 @@ const Welcome = ({setHideSplash} : {setHideSplash: React.Dispatch<SetStateAction
 		{
 			title: t.followDev,
 			description: t.followDevDesc,
-			href: "https://github.com/layne1202/browzarr-desktop",
+			href: "https://github.com/layne1202/pelagic",
 			icon: <TbExternalLink />
 		},
 	];

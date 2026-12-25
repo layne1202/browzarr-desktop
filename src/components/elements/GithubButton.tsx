@@ -9,7 +9,7 @@ export default function GithubButton() {
   return (
     <Tooltip delayDuration={500}>
       <TooltipTrigger asChild>
-        <Link href="https://github.com/layne1202/browzarr-desktop" aria-label="github" target="_blank" rel="noopener noreferrer">
+        <Link href="https://github.com/layne1202/pelagic" aria-label="github" target="_blank" rel="noopener noreferrer">
           <Button variant="ghost" size="icon" className="cursor-pointer hover:scale-90 transition-transform duration-100 ease-out">
             <FaGithub className="size-6" />
           </Button>

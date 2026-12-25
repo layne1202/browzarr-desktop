@@ -33,7 +33,7 @@ export function BrowZarrPopover() {
           </p>
 
           <Button className="w-full cursor-pointer" variant="pink" asChild>
-            <Link href="https://github.com/layne1202/browzarr-desktop" target="_blank">
+            <Link href="https://github.com/layne1202/pelagic" target="_blank">
               <span className="flex items-center justify-center gap-2 text-white">
                 <FaGithub className="h-4 w-4" />
                 GitHub

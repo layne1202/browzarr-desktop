@@ -1,4 +1,4 @@
-> **Browzarr Desktop (`layne1202/browzarr-desktop`)**  
+> **Pelagic (`layne1202/pelagic`)**  
 > 本仓库由 **合著者 `layne1202`** 基于开源项目 [EarthyScience/Browzarr](https://github.com/EarthyScience/Browzarr)（`v0.9`, `7b386fc`, Apache-2.0）二次开发与维护，新增 Electron 桌面端壳、原生 Python `netCDF4` 引擎、海洋盆地与截面分析、自适应等值线、`180°` 接缝平滑与中英文界面。完整桌面版说明见 [README_DESKTOP.md](./README_DESKTOP.md)。
 
 <div align="center">

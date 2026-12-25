@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const https = require("node:https");
 const path = require("node:path");
 
-const REPO_SLUG = "layne1202/browzarr-desktop";
+const REPO_SLUG = "layne1202/pelagic";
 
 function parseSemver(v) {
   const m = String(v || "").replace(/^v/i, "").match(/^(\d+)\.(\d+)\.(\d+)/);
@@ -559,7 +559,7 @@ function buildAppMenu() {
               message: `Pelagic v${app.getVersion()}`,
               detail:
                 "作者：layne\n" +
-                "仓库：https://github.com/layne1202/browzarr-desktop\n\n" +
+                "仓库：https://github.com/layne1202/pelagic\n\n" +
                 "© 2026 layne · 基于 WebGPU 与独立原生 netCDF4/HDF5 后端构建。",
             });
           },
