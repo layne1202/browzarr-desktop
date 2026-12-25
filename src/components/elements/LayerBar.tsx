@@ -64,7 +64,7 @@ export const LayerBar: React.FC = () => {
       }))
     );
 
-  const { plotType, animProg, zSlice, coarsen, kernel, animate, activeFilePaths, setAnimProg, setAnimate } =
+  const { plotType, animProg, zSlice, coarsen, kernel, animate, activeFilePaths, multiFileInfo, setAnimProg, setAnimate } =
     usePlotStore(
       useShallow((s) => ({
         plotType: s.plotType,
@@ -74,6 +74,7 @@ export const LayerBar: React.FC = () => {
         kernel: s.kernel,
         animate: s.animate,
         activeFilePaths: s.activeFilePaths,
+        multiFileInfo: s.multiFileInfo,
         setAnimProg: s.setAnimProg,
         setAnimate: s.setAnimate,
       }))
@@ -90,6 +91,7 @@ export const LayerBar: React.FC = () => {
 
   const { zIdx } = useAxisIndices();
   const [fps] = useState(6);
+  const [scrubMap, setScrubMap] = useState<Record<number, number | null>>({});
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stepRef = useRef(0);
 
@@ -304,9 +306,13 @@ export const LayerBar: React.FC = () => {
 
       {/* Collapsed 4D / Multi-file merged time dimension (lazy single-step loader) */}
       {collapsedDims.map((d, idx) => {
-        const label = formatStepLabel(d.values[d.curIdx], d.unit, d.isTime, d.isDepth, d.curIdx);
+        const previewIdx = scrubMap[d.dimIdx] ?? d.curIdx;
+        const label = formatStepLabel(d.values[previewIdx], d.unit, d.isTime, d.isDepth, previewIdx);
         const kind = d.isTime ? (zh ? "时间" : "Time") : d.isDepth ? (zh ? "深度" : "Depth") : d.name;
         const showMultiBadge = isMultiFile && (d.isTime || idx === 0);
+        const skippedCount = multiFileInfo?.skippedFiles?.length ?? 0;
+        const fileCountDisp = multiFileInfo?.fileCount ?? activeFilePaths.length;
+        const useSlider = d.length > 24;
         return (
           <React.Fragment key={d.dimIdx}>
             {(hasZLayers || idx > 0) && <span className="h-4 w-px bg-border/70 shrink-0" />}
@@ -315,15 +321,18 @@ export const LayerBar: React.FC = () => {
               title={
                 showMultiBadge
                   ? zh
-                    ? `多文件虚拟合并（${activeFilePaths.length} 个文件）：按需懒加载当前时间步，避免占用全量内存`
-                    : `Virtual multi-file merge (${activeFilePaths.length} files): lazy single-step fetch`
+                    ? `多文件虚拟合并（${fileCountDisp} 个文件${multiFileInfo?.dateStart && multiFileInfo?.dateEnd ? `，${multiFileInfo.dateStart} ~ ${multiFileInfo.dateEnd}` : ""}）${skippedCount > 0 ? `\n已自动跳过 ${skippedCount} 个异构文件：${multiFileInfo!.skippedFiles.slice(0, 3).join("、")}` : ""}\n拖动松手后按需懒加载当前时间步`
+                    : `Virtual multi-file merge (${fileCountDisp} files)${skippedCount > 0 ? ` · skipped ${skippedCount} mismatched file(s)` : ""}`
                   : undefined
               }
             >
               {showMultiBadge && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-medium text-sky-400 whitespace-nowrap">
                   <Files className="size-3" />
-                  {zh ? `多文件·${activeFilePaths.length}` : `${activeFilePaths.length} files`}
+                  {zh ? `多文件·${fileCountDisp}` : `${fileCountDisp} files`}
+                  {skippedCount > 0 && (
+                    <span className="text-amber-400 ml-0.5">({zh ? `跳过${skippedCount}` : `-${skippedCount}`})</span>
+                  )}
                 </span>
               )}
               <span className="text-muted-foreground font-medium whitespace-nowrap">{kind}</span>
@@ -336,24 +345,42 @@ export const LayerBar: React.FC = () => {
               >
                 <ChevronLeft className="size-3.5" />
               </button>
-              <select
-                value={d.curIdx}
-                onChange={(e) => setCollapsedStep(d.dimIdx, Number(e.target.value), d.length)}
-                className="h-6 rounded-full bg-muted/70 border border-border/50 px-2 text-[10.5px] font-mono tabular-nums text-foreground outline-none cursor-pointer max-w-[130px]"
-                aria-label={kind}
-              >
-                {d.length <= 240 ? (
-                  Array.from({ length: d.length }, (_, k) => (
+              {useSlider ? (
+                <>
+                  <Slider
+                    value={[previewIdx]}
+                    min={0}
+                    max={Math.max(0, d.length - 1)}
+                    step={1}
+                    className="w-24 sm:w-32 shrink-0"
+                    onValueChange={(vals: number[]) => {
+                      const v = Array.isArray(vals) ? vals[0] : 0;
+                      setScrubMap((prev) => ({ ...prev, [d.dimIdx]: v }));
+                    }}
+                    onValueCommit={(vals: number[]) => {
+                      const v = Array.isArray(vals) ? vals[0] : 0;
+                      setScrubMap((prev) => ({ ...prev, [d.dimIdx]: null }));
+                      if (v !== d.curIdx) setCollapsedStep(d.dimIdx, v, d.length);
+                    }}
+                  />
+                  <span className="font-mono tabular-nums font-semibold text-foreground whitespace-nowrap">
+                    {label}
+                  </span>
+                </>
+              ) : (
+                <select
+                  value={d.curIdx}
+                  onChange={(e) => setCollapsedStep(d.dimIdx, Number(e.target.value), d.length)}
+                  className="h-6 rounded-full bg-muted/70 border border-border/50 px-2 text-[10.5px] font-mono tabular-nums text-foreground outline-none cursor-pointer max-w-[130px]"
+                  aria-label={kind}
+                >
+                  {Array.from({ length: d.length }, (_, k) => (
                     <option key={k} value={k}>
                       {formatStepLabel(d.values[k], d.unit, d.isTime, d.isDepth, k)}
                     </option>
-                  ))
-                ) : (
-                  <option value={d.curIdx}>
-                    {label} ({d.curIdx + 1}/{d.length})
-                  </option>
-                )}
-              </select>
+                  ))}
+                </select>
+              )}
               <button
                 type="button"
                 onClick={() => setCollapsedStep(d.dimIdx, d.curIdx + 1, d.length)}
@@ -364,7 +391,7 @@ export const LayerBar: React.FC = () => {
                 <ChevronRight className="size-3.5" />
               </button>
               <span className="font-mono tabular-nums text-[10px] text-muted-foreground whitespace-nowrap">
-                {d.curIdx + 1}/{d.length}
+                {previewIdx + 1}/{d.length}
               </span>
             </div>
           </React.Fragment>

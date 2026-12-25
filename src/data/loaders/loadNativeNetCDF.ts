@@ -14,7 +14,13 @@ interface OpenResponse {
   globalAttributes: Record<string, any>;
   fullMetadata: any[];
   multiFileCount?: number;
+  skippedFiles?: string[];
   timeDim?: string | null;
+  dateStart?: string | null;
+  dateEnd?: string | null;
+  yearMin?: number | null;
+  yearMax?: number | null;
+  tPerFile?: number;
   error?: string;
 }
 
@@ -109,6 +115,78 @@ export class NativeNetCDFClient {
     };
   }
 
+  async getPointTimeSeries(params: {
+    variable: string;
+    latIdx: number;
+    lonIdx: number;
+    depthIdx?: number | null;
+    yearStart?: number | null;
+    yearEnd?: number | null;
+    stride?: number;
+  }) {
+    if (this.closed) throw new Error('Dataset session is already closed');
+    const res = await fetch('/api/nc/point_timeseries', {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ sessionId: this.sessionId, ...params }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) throw new Error(json.error || `point_timeseries failed (${res.status})`);
+    return json as {
+      variable: string;
+      lat: number;
+      lon: number;
+      latIdx: number;
+      lonIdx: number;
+      depth: number | null;
+      depthIdx: number | null;
+      depthUnit: string;
+      unit: string;
+      labels: string[];
+      xValues: number[];
+      values: (number | null)[];
+      validCount: number;
+      sampledCount: number;
+      totalCount: number;
+      trend: { slopePerYear: number; slopePerDecade: number; intercept: number; r2: number; pValue: number; n: number } | null;
+      elapsedMs: number;
+    };
+  }
+
+  async getTemporalField(params: {
+    variable: string;
+    mode: string;
+    depthIdx?: number | null;
+    targetMonth?: number | null;
+    targetTimeIdx?: number | null;
+    yearStart?: number | null;
+    yearEnd?: number | null;
+    stride?: number;
+  }): Promise<{ data: Float32Array; sigMask: Uint8Array | null; meta: any }> {
+    if (this.closed) throw new Error('Dataset session is already closed');
+    const res = await fetch('/api/nc/temporal_field', {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ sessionId: this.sessionId, ...params }),
+    });
+    if (!res.ok) {
+      let msg = `temporal_field failed (HTTP ${res.status})`;
+      try {
+        const j = await res.json();
+        if (j?.error) msg = j.error;
+      } catch {}
+      throw new Error(msg);
+    }
+    const metaRaw = res.headers.get('X-Meta') || '{}';
+    const meta = JSON.parse(metaRaw);
+    const buf = await res.arrayBuffer();
+    const sigBytes = Number(meta.sigBytes ?? 0);
+    const dataLen = buf.byteLength - sigBytes;
+    const data = new Float32Array(buf, 0, Math.floor(dataLen / 4));
+    const sigMask = sigBytes > 0 ? new Uint8Array(buf, dataLen, sigBytes) : null;
+    return { data, sigMask, meta };
+  }
+
   private async fetchBinary(variable: string, starts: number[] | null, counts: number[] | null): Promise<Float32Array | Float64Array> {
     if (this.closed) throw new Error('Dataset session is already closed');
     const res = await fetch('/api/nc/slice', {
@@ -201,6 +279,7 @@ export async function loadNativeNetCDF(filePath: string, explicitToken?: string)
       showPythonExportModal: false,
       exportBbox: null,
       activeFilePaths: data.paths && data.paths.length > 0 ? data.paths : [filePath],
+      multiFileInfo: null,
     });
     useGlobalStore.setState({
       variables: Object.keys(data.variables),
@@ -279,6 +358,16 @@ export async function loadMultiNativeNetCDF(filePaths: string[], explicitToken?:
       showPythonExportModal: false,
       exportBbox: null,
       activeFilePaths: data.paths ?? filePaths,
+      multiFileInfo: {
+        fileCount: data.multiFileCount ?? (data.paths?.length ?? filePaths.length),
+        skippedFiles: data.skippedFiles ?? [],
+        timeDim: data.timeDim ?? null,
+        dateStart: data.dateStart ?? null,
+        dateEnd: data.dateEnd ?? null,
+        yearMin: data.yearMin ?? null,
+        yearMax: data.yearMax ?? null,
+        tPerFile: data.tPerFile ?? 1,
+      },
     });
     useGlobalStore.setState({
       variables: Object.keys(data.variables),

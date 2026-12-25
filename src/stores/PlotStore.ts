@@ -72,6 +72,16 @@ type PlotState ={
   // Display-layer unit conversion, active file paths, crosshair sync, command palette, analysis tools, vectors
   unitConversion: UnitConversion;
   activeFilePaths: string[];
+  multiFileInfo: {
+    fileCount: number;
+    skippedFiles: string[];
+    timeDim: string | null;
+    dateStart: string | null;
+    dateEnd: string | null;
+    yearMin: number | null;
+    yearMax: number | null;
+    tPerFile: number;
+  } | null;
   hoverCoord: { fracX?: number; fracY?: number; fracZ?: number; axis?: 'x' | 'y' | 'z'; label?: string } | null;
   sliceDragLabel: string | null;
   showCommandPalette: boolean;
@@ -329,6 +339,7 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   colorScale: undefined,
   unitConversion: IDENTITY_CONVERSION,
   activeFilePaths: [],
+  multiFileInfo: null,
   hoverCoord: null,
   sliceDragLabel: null,
   showCommandPalette: false,

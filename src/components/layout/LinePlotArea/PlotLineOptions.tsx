@@ -46,7 +46,7 @@ const PointOptions = React.memo(function PointOptions(){
           variant='outline'
           onClick={() => setUseCustomPointColor(!useCustomPointColor)}
         >
-          {zh ? (useCustomPointColor ? '默认配色' : '自定义颜色') : `Use${useCustomPointColor ? ' Browzarr Color' : ' Custom Color'}`}
+          {zh ? (useCustomPointColor ? '默认配色' : '自定义颜色') : `Use${useCustomPointColor ? ' Pelagic Color' : ' Custom Color'}`}
         </Button>
       </div>
     </>
@@ -105,7 +105,7 @@ const LineOptions = React.memo(function LineOptions(){
           variant='outline'
           onClick={() => setUseCustomColor(!useCustomColor)}
         >
-          {zh ? (useCustomColor ? '默认配色' : '自定义颜色') : <>Use <br/>{useCustomColor ? 'Browzarr Color' : 'Custom Color'}</>}
+          {zh ? (useCustomColor ? '默认配色' : '自定义颜色') : <>Use <br/>{useCustomColor ? 'Pelagic Color' : 'Custom Color'}</>}
         </Button>
       </div>
     </>
