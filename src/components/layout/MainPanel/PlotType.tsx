@@ -38,8 +38,8 @@ const PlotType = () => {
   const { plotType, setPlotType, setUseOrtho } = usePlotStore(useShallow(s => ({
     plotType: s.plotType, setPlotType: s.setPlotType, setUseOrtho: s.setUseOrtho
   })))
-  const {isFlat, variable, dataShape, is4D} = useGlobalStore(useShallow(s => ({
-    isFlat: s.isFlat, variable: s.variable, dataShape: s.dataShape, is4D: s.is4D
+  const {isFlat, variable, dataShape, is4D, borderCompatible} = useGlobalStore(useShallow(s => ({
+    isFlat: s.isFlat, variable: s.variable, dataShape: s.dataShape, is4D: s.is4D, borderCompatible: s.borderCompatible
   })))
   const popoverSide = usePanelSide();
   const dataSize = useMemo(()=>{
@@ -62,6 +62,7 @@ const PlotType = () => {
       >
         {plotTypes.map((val, idx) => {
           if (idx < 2 && isFlat) return null // Volume/point-cloud unavailable for flat data
+          if (val === 'sphere' && !borderCompatible) return null // Hide Earth globe for non-geographic datasets
           const isLargePointCloud = val == 'point-cloud' && dataSize > 30e6;
           const button = <Button
             key={val}

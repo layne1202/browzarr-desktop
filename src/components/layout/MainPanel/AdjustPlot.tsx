@@ -586,51 +586,54 @@ const GlobalOptions = () => {
                 </>
             }
             <Masker/>
-            {plotType === 'flat' && <Reprojection />}
-            <SwitchField
-                id='show-borders'
-                label={zh ? '显示国界' : 'Country borders'}
-                help={borderCompatible ? undefined : t.bordersDisabledHelp}
-                checked={showBorders}
-                onChange={setShowBorders}
-                disabled={!borderCompatible || (analysisMode && Boolean(axis))}
-            />
-            <SwitchField
-                id='show-coastlines'
-                label={zh ? '显示海岸线' : 'Coastlines'}
-                checked={showCoastlines}
-                onChange={setShowCoastlines}
-                disabled={!borderCompatible || (analysisMode && Boolean(axis))}
-            />
-            <SwitchField
-                id='show-lakes'
-                label={zh ? '显示湖泊' : 'Lakes (polygons)'}
-                checked={showLakes}
-                onChange={setShowLakes}
-                disabled={!borderCompatible || (analysisMode && Boolean(axis))}
-            />
-            <SwitchField
-                id='show-rivers'
-                label={zh ? '显示河流' : 'Rivers'}
-                checked={showRivers}
-                onChange={setShowRivers}
-                disabled={!borderCompatible || (analysisMode && Boolean(axis))}
-            />
-            <Hider show={(showBorders || showCoastlines) && !(analysisMode && !axis)}>
-                <Group>
-                    <ColorField label={t.borderColor} defaultValue={borderColor} onChange={handleColorChange(setBorderColor)} />
-                </Group>
-            </Hider>
-            <Popover>
-                <PopoverTrigger asChild>
-                    <Button variant="secondary" size="sm" className='w-full cursor-pointer'>
-                        {t.adjustExtent}
-                    </Button>
-                </PopoverTrigger>
-                <PopoverContent className="overflow-y-auto p-2 w-[280px] max-h-[70vh]">
-                    <SpatialExtent/>
-                </PopoverContent>
-            </Popover>
+            {borderCompatible && plotType === 'flat' && <Reprojection />}
+            {borderCompatible && (
+                <>
+                    <SwitchField
+                        id='show-borders'
+                        label={zh ? '显示国界' : 'Country borders'}
+                        checked={showBorders}
+                        onChange={setShowBorders}
+                        disabled={analysisMode && Boolean(axis)}
+                    />
+                    <SwitchField
+                        id='show-coastlines'
+                        label={zh ? '显示海岸线' : 'Coastlines'}
+                        checked={showCoastlines}
+                        onChange={setShowCoastlines}
+                        disabled={analysisMode && Boolean(axis)}
+                    />
+                    <SwitchField
+                        id='show-lakes'
+                        label={zh ? '显示湖泊' : 'Lakes (polygons)'}
+                        checked={showLakes}
+                        onChange={setShowLakes}
+                        disabled={analysisMode && Boolean(axis)}
+                    />
+                    <SwitchField
+                        id='show-rivers'
+                        label={zh ? '显示河流' : 'Rivers'}
+                        checked={showRivers}
+                        onChange={setShowRivers}
+                        disabled={analysisMode && Boolean(axis)}
+                    />
+                    <Hider show={(showBorders || showCoastlines) && !(analysisMode && !axis)}>
+                        <Group>
+                            <ColorField label={t.borderColor} defaultValue={borderColor} onChange={handleColorChange(setBorderColor)} />
+                        </Group>
+                    </Hider>
+                    <Popover>
+                        <PopoverTrigger asChild>
+                            <Button variant="secondary" size="sm" className='w-full cursor-pointer'>
+                                {t.adjustExtent}
+                            </Button>
+                        </PopoverTrigger>
+                        <PopoverContent className="overflow-y-auto p-2 w-[280px] max-h-[70vh]">
+                            <SpatialExtent/>
+                        </PopoverContent>
+                    </Popover>
+                </>
+            )}
         </Section>
     )
 }

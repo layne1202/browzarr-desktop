@@ -21,7 +21,18 @@ interface OpenResponse {
   yearMin?: number | null;
   yearMax?: number | null;
   tPerFile?: number;
+  detectedTime?: { label: string; source: string; year: number; month: number; day: number; precision: string } | null;
   error?: string;
+}
+
+function isPlottableVarInfo(name: string, metaMap: Map<string, any>): boolean {
+  const low = name.toLowerCase();
+  if (low.endsWith('_bnds') || low.endsWith('_bounds') || low === 'climatology_bounds' || low === 'palette' || low === 'crs' || low === 'spatial_ref') {
+    return false;
+  }
+  const m = metaMap.get(name);
+  if (m && Array.isArray(m.shape) && m.shape.length < 2) return false;
+  return true;
 }
 
 function getDesktopBridge(): { apiToken?: string; onOpenFile?: (cb: (p: string) => void) => void; setTitle?: (t: string) => void } | null {
@@ -318,9 +329,11 @@ export async function loadNativeNetCDF(filePath: string, explicitToken?: string)
       activeFilePaths: data.paths && data.paths.length > 0 ? data.paths : [filePath],
       multiFileInfo: null,
     });
+    const metaMap = new Map(data.fullMetadata.map((m: any) => [m.name, m]));
     useGlobalStore.setState({
-      variables: Object.keys(data.variables),
+      variables: Object.keys(data.variables).filter((k) => isPlottableVarInfo(k, metaMap)),
       zMeta: data.fullMetadata,
+      detectedTime: data.detectedTime ?? null,
       initStore: `local:${data.fileName}`,
       titleDescription: {
         title: (typeof data.globalAttributes?.title === 'string' && data.globalAttributes.title) || data.fileName,
@@ -406,9 +419,11 @@ export async function loadMultiNativeNetCDF(filePaths: string[], explicitToken?:
         tPerFile: data.tPerFile ?? 1,
       },
     });
+    const metaMap = new Map(data.fullMetadata.map((m: any) => [m.name, m]));
     useGlobalStore.setState({
-      variables: Object.keys(data.variables),
+      variables: Object.keys(data.variables).filter((k) => isPlottableVarInfo(k, metaMap)),
       zMeta: data.fullMetadata,
+      detectedTime: null,
       initStore: `local:${data.fileName}`,
       titleDescription: {
         title: `${data.fileName}`,

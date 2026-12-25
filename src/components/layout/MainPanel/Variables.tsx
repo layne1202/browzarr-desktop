@@ -33,13 +33,14 @@ const Variables = () => {
   const [openMetaPopover, setOpenMetaPopover] = useState(false);
 
   const [showMeta, setShowMeta] = useState(false);
-  const { variables, zMeta, metadata, initStore, openVariables, setMetadata, setOpenVariables } = useGlobalStore(
+  const { variables, zMeta, metadata, initStore, openVariables, detectedTime, setMetadata, setOpenVariables } = useGlobalStore(
     useShallow((state) => ({
       variables: state.variables,
       zMeta: state.zMeta,
       metadata: state.metadata,
       initStore: state.initStore,
       openVariables: state.openVariables,
+      detectedTime: state.detectedTime,
       setMetadata: state.setMetadata,
       setOpenVariables: state.setOpenVariables
     }))
@@ -230,6 +231,22 @@ const Variables = () => {
     );
   };
 
+  // 1D-only station / mooring / ragged CTD variables (displayed gracefully when no 2D+ grids exist)
+  const oneDimSummary = useMemo(() => {
+    if ((variables?.length ?? 0) > 0) return [];
+    const list = (zMeta as any[] | undefined) ?? [];
+    return list
+      .filter((m) => Array.isArray(m?.shape) && m.shape.length === 1)
+      .slice(0, 16)
+      .map((m) => ({
+        name: String(m.name),
+        len: Number(m.shape[0]),
+        units: Array.isArray(m.attributes?.units) ? m.attributes.units[0] : (m.attributes?.units ?? ''),
+      }));
+  }, [variables, zMeta]);
+
+  const zh = t.plot === '绘图';
+
   // render full Variable list under "root" accordion item
   const VariableList = (
     <div className="overflow-y-auto flex-1 [&::-webkit-scrollbar]:hidden">
@@ -247,9 +264,42 @@ const Variables = () => {
             </AccordionContent>
           </AccordionItem>
         </Accordion>
+      ) : query ? (
+        <div className="text-center text-muted-foreground py-2">
+          {t.noVarMatch}
+        </div>
+      ) : oneDimSummary.length > 0 ? (
+        <div className="space-y-2 p-2 text-xs text-muted-foreground">
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-amber-300 leading-relaxed">
+            {zh
+              ? '此文件仅包含 1D 站点 / 时间序列变量，不含二维或三维网格，已隐藏空间绘图入口。'
+              : 'This file contains only 1D station / time-series variables (no 2D/3D grid).'}
+          </div>
+          <div className="max-h-[180px] overflow-y-auto divide-y divide-border/50 rounded-lg border border-border/60">
+            {oneDimSummary.map((v) => (
+              <div key={v.name} className="flex items-center justify-between px-2.5 py-1.5 font-mono text-[11px]">
+                <span className="text-foreground truncate">{v.name}</span>
+                <span className="text-muted-foreground shrink-0 ml-2">
+                  ({v.len}){v.units ? ` ${String(v.units).slice(0, 18)}` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="w-full cursor-pointer text-xs"
+            onClick={() => {
+              setOpenVariables(false);
+              import('@/stores/PlotStore').then((m) => m.usePlotStore.getState().setShowMetaModal(true));
+            }}
+          >
+            {zh ? '查看完整元数据' : 'Inspect Full Metadata'}
+          </Button>
+        </div>
       ) : (
         <div className="text-center text-muted-foreground py-2">
-          {query ? t.noVarMatch : t.noVarsAvailable}
+          {t.noVarsAvailable}
         </div>
       )}
     </div>
@@ -278,6 +328,17 @@ const Variables = () => {
             }
           }}
         >
+          {detectedTime?.label && (
+            <div className="mb-2 flex items-center justify-between rounded-lg bg-sky-500/10 border border-sky-500/25 px-2.5 py-1 text-[11px] font-mono text-sky-400">
+              <span>{zh ? '识别时间' : 'Time'}</span>
+              <span>
+                {detectedTime.label}
+                <span className="ml-1 opacity-75 text-[10px]">
+                  ({detectedTime.source === 'filename' ? (zh ? '文件名' : 'filename') : (zh ? '时间维' : 'var')})
+                </span>
+              </span>
+            </div>
+          )}
           <div className="flex items-center gap-2 mb-4 justify-center max-w-[240px] md:max-w-sm mx-auto flex-shrink-0">
             <Input
               placeholder={t.searchVariable}

@@ -115,6 +115,17 @@ describe("CF Time Units (months since / years since)", () => {
     expect(msM).toBeGreaterThan(25 * 86400 * 1000);
     expect(msY).toBeGreaterThan(360 * 86400 * 1000);
   });
+
+  it("decodes JMA months, MLAWind 'since year', and BOA_Argo '0000-1-1'", () => {
+    expect(decodeCFTime([0, 1, 11], "months since 1990-01-15")?.map((d) => d.label)).toEqual([
+      "1990-01",
+      "1990-02",
+      "1990-12",
+    ]);
+    expect(decodeCFTime([18277], "days since year 1900-01-01")?.[0]?.label).toBe("1950-01");
+    expect(decodeCFTime([731961], "days since 0000-1-1")?.[0]?.label).toBe("2004-01");
+    expect(parseTimeUnit("days since year 1900-01-01")[1]).toBe(Date.UTC(1900, 0, 1));
+  });
 });
 
 describe("ocean basin mask & GPU texture", () => {

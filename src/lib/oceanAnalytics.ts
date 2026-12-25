@@ -8,7 +8,7 @@ export interface DecodedDate {
   yearFrac: number;
 }
 
-const TIME_UNITS_RE = /^\s*(years?|months?|days?|hours?|minutes?|seconds?)\s+since\s+(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{1,2})(?::(\d{1,2}(?:\.\d+)?))?)?/i;
+const TIME_UNITS_RE = /^\s*(years?|months?|days?|hours?|minutes?|seconds?)\s+since\s+(?:year\s+)?(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{1,2})(?::(\d{1,2}(?:\.\d+)?))?)?/i;
 
 function isLeapYear(y: number): boolean {
   return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -90,6 +90,24 @@ export function decodeCFTime(
       out.push({ year: y, month: mo, day: d, label: `${y}-${String(mo).padStart(2, '0')}`, yearFrac: y + (mo - 0.5) / 12 });
     }
     return out;
+  }
+
+  // Handle MATLAB datenum epoch "days since 0000-1-1" (e.g. BOA_Argo)
+  // NOTE: Date.UTC(1, 0, 1) maps 0..99 to 1900..1999 in JS — must use setUTCFullYear(1)!
+  if (unitStr.startsWith('day') && baseY === 0 && baseM === 1 && baseD === 1) {
+    const epoch1 = new Date(0);
+    epoch1.setUTCFullYear(1, 0, 1);
+    epoch1.setUTCHours(0, 0, 0, 0);
+    const baseMs0 = epoch1.getTime() - 366 * 86400 * 1000;
+    const out0: DecodedDate[] = [];
+    for (let i = 0; i < values.length; i++) {
+      const dt = new Date(baseMs0 + Number(values[i]) * 86400 * 1000);
+      const y = dt.getUTCFullYear();
+      const mo = dt.getUTCMonth() + 1;
+      const d = dt.getUTCDate();
+      out0.push({ year: y, month: mo, day: d, label: `${y}-${String(mo).padStart(2, '0')}`, yearFrac: y + (mo - 0.5) / 12 });
+    }
+    return out0;
   }
 
   const baseMs = Date.UTC(baseY, baseM - 1, baseD, baseH, baseMin, baseS);

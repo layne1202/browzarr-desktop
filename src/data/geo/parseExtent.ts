@@ -1,5 +1,6 @@
 import { GetAttributes } from '@/data/zarr/ZarrLoaderLRU'
 import { getDimAxis } from '@/hooks'
+import { getAxisIndices } from '@/hooks/useAxisIndices'
 import { useGlobalStore } from '@/stores/GlobalStore'
 import { usePlotStore } from '@/stores/PlotStore'
 import proj4 from 'proj4'
@@ -73,8 +74,7 @@ export const parseExtent = async () => {
 	const yRes = yArray.length >= 2 ? Math.abs(Number(yArray[1]) - yStart) || 1 : 1;
 
 	const { dimNames, dimUnits } = useGlobalStore.getState();
-	const xIdx = Math.max(0, dimNames.length - 1);
-	const yIdx = Math.max(0, dimNames.length - 2);
+	const { xIdx, yIdx } = getAxisIndices();
 	const xName = (dimNames[xIdx] ?? '').toLowerCase();
 	const yName = (dimNames[yIdx] ?? '').toLowerCase();
 	const xUnit = (dimUnits[xIdx] ?? '').toLowerCase();

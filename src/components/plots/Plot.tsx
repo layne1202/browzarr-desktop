@@ -674,8 +674,8 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
 const MemoOrbit = React.memo(Orbiter)
 
 const Plot = () => {
-  const {isFlat, DPR, dataShape, useF16Textures, setMainTextures, setIsFlat, setStatus, valueScales } = useGlobalStore(useShallow(s =>({
-    isFlat: s.isFlat, DPR: s.DPR, dataShape: s.dataShape, useF16Textures: s.useF16Textures,
+  const {isFlat, DPR, dataShape, useF16Textures, borderCompatible, setMainTextures, setIsFlat, setStatus, valueScales } = useGlobalStore(useShallow(s =>({
+    isFlat: s.isFlat, DPR: s.DPR, dataShape: s.dataShape, useF16Textures: s.useF16Textures, borderCompatible: s.borderCompatible,
     setMainTextures: s.setMainTextures, setIsFlat: s.setIsFlat, setStatus: s.setStatus, valueScales: s.valueScales
     })))
   const keyFrameEditor = useImageExportStore(s => s.keyFrameEditor)
@@ -705,6 +705,13 @@ const Plot = () => {
       createDataTexture();
     }
   },[analysisMode])
+
+  useEffect(()=>{ // Auto-switch away from Earth globe on non-geographic matrices
+    if (!show || borderCompatible || plotType !== 'sphere') return;
+    const isEffectivelyFlat = dataShape.length === 2 || (dataShape.length === 3 && dataShape.includes(1));
+    setPlotType(isEffectivelyFlat ? 'flat' : 'volume');
+    usePlotStore.getState().setUseOrtho(isEffectivelyFlat);
+  },[show, borderCompatible, plotType, dataShape, setPlotType])
 
   useEffect(()=>{ // Switch Texture array bit-depth
     if(show){

@@ -22,7 +22,7 @@ export type TypedArrayBufferLike =
   | Float32Array<ArrayBufferLike> | Float64Array<ArrayBufferLike>
 
 export function parseTimeScale(units:string){
-  const match = units.match(/^(\w+)\s+since\s+(.+)$/i);
+  const match = units.match(/^(\w+)\s+since\s+(?:year\s+)?(.+)$/i);
   if (!match) {
     throw new Error(`Invalid time unit format: expected "<unit> since <date>", got "${units}"`);
   }
@@ -64,6 +64,13 @@ export function parseTimeUnit(units: string | undefined): [number, number] {
     const singularUnit = normalizedUnit.endsWith('s') ? normalizedUnit.slice(0, -1) : normalizedUnit;
     const effectiveUnit = unitToMilliseconds[normalizedUnit] !== undefined ? normalizedUnit : singularUnit;
     let baseDate;
+    if (/^0{1,4}-0?1-0?1\b/.test(referenceDate.trim())) {
+      // MATLAB datenum epoch (days since 0000-1-1); avoid Date.UTC(1) -> 1901 JS quirk
+      const epoch1 = new Date(0);
+      epoch1.setUTCFullYear(1, 0, 1);
+      epoch1.setUTCHours(0, 0, 0, 0);
+      return [unitToMilliseconds[effectiveUnit], epoch1.getTime() - 366 * 24 * 60 * 60 * 1000];
+    }
     if (referenceDate.length <= 10){
       const [year, month, day] = referenceDate.split('-');
       baseDate = new Date(Date.UTC(parseInt(year),parseInt(month)-1,parseInt(day)))

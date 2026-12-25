@@ -257,9 +257,17 @@ const COORDINATE_VARS = [
 	"level",
 ];
 
-function isCoordinateVariable(name: string): boolean {
+function isAuxiliaryVariable(name: string): boolean {
 	const lowerName = name.toLowerCase();
-	return COORDINATE_VARS.some((coord) => lowerName === coord);
+	if (COORDINATE_VARS.some((coord) => lowerName === coord)) return true;
+	return (
+		lowerName.endsWith("_bnds") ||
+		lowerName.endsWith("_bounds") ||
+		lowerName === "climatology_bounds" ||
+		lowerName === "palette" ||
+		lowerName === "crs" ||
+		lowerName === "spatial_ref"
+	);
 }
 
 function isOneDimensional(variable: any) {
@@ -271,7 +279,7 @@ export async function GetVariableNames(
 ): Promise<string[]> {
 	const metadata = await zarrMeta;
 	return metadata
-		.filter((variable) => !isCoordinateVariable(variable.name))
+		.filter((variable) => !isAuxiliaryVariable(variable.name))
 		.filter((variable) => !isOneDimensional(variable))
 		.map((variable) => variable.name)
 		.sort((a, b) => a.localeCompare(b));

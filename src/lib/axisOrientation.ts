@@ -4,9 +4,9 @@
  * - Time-varying data (unrotated): X = lon (left→right), Y = time (front→back), Z = lat (vertical, south bottom → north top)
  */
 
-const DEPTH_NAME_RE = /^(depth|dep|lev|level|z|plev|pres|pressure|altitude|alt|sigma|eta|s_rho)$/i;
+const DEPTH_NAME_RE = /^(depth|depth_std|depth_level|std_depth|dep|dep_\w+|lev|level|z|zlev|plev|pres|pressure|altitude|alt|sigma|eta|s_rho)$/i;
 const DEPTH_UNIT_RE = /^(m|meters?|metres?|km|dbar|decibar|hpa|pa|mbar)$/i;
-const TIME_NAME_RE = /^(time|t|date|datetime|year|month|day|hour|mon)$/i;
+const TIME_NAME_RE = /^(time|valid_time|ref_time|date_time|time_counter|juld|t|date|datetime|year|month|day|hour|mon)$/i;
 
 export type VolumeAxisLayout = "depth" | "time";
 

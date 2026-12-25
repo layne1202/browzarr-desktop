@@ -58,6 +58,7 @@ type StoreState = {
   clampExtremes: boolean;
   useF16Textures: boolean;
   borderCompatible: boolean;
+  detectedTime: { label: string; source: string; year: number; month: number; day: number; precision: string } | null;
   mainTextures: THREE.DataTexture[] | THREE.Data3DTexture[] | undefined;
   isWebGPU: boolean;
 
@@ -151,6 +152,7 @@ const createStore = () => create<StoreState>((set, get) => ({
   clampExtremes: false,
   useF16Textures: false,
   borderCompatible: true,
+  detectedTime: null,
   mainTextures: undefined,
   isWebGPU: true,
 

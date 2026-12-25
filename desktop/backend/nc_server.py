@@ -544,15 +544,76 @@ def _cleanup_entry_resources(entry: dict[str, Any]) -> None:
 
 
 def _decode_time_values(values: list[float], units: str, calendar: str | None) -> list[str]:
-    """Decode CF time values using cftime so 360_day / noleap / all_leap / julian work accurately."""
-    cal = (calendar or "standard").strip().lower()
-    if cftime is not None and units and "since" in units.lower():
+    """Decode CF time values including months/years since, 'days since year YYYY-MM-DD',
+    MATLAB datenum epoch 'days since 0000-1-1', and packed YYYYMM/YYYYMMDD coordinates."""
+    if not values:
+        return []
+    u_raw = (units or "").strip()
+    u_norm = re.sub(r"\bsince\s+year\s+", "since ", u_raw, flags=re.IGNORECASE)
+    cal = (calendar or "standard").strip().lower() or "standard"
+    arr = np.asarray(values, dtype=np.float64)
+    finite_mask = np.isfinite(arr)
+    out = [""] * len(values)
+
+    # 1) Packed YYYYMM or YYYYMMDD with empty units (e.g. IAPv4_Temp time=194001.0)
+    if not u_norm and finite_mask.any():
+        fin = arr[finite_mask]
+        if np.all(fin == np.floor(fin)):
+            if np.all((fin >= 180001) & (fin <= 219912) & ((fin % 100) >= 1) & ((fin % 100) <= 12)):
+                for i, ok in enumerate(finite_mask.tolist()):
+                    if ok:
+                        iv = int(arr[i])
+                        out[i] = f"{iv // 100:04d}-{iv % 100:02d}-15"
+                return out
+            if np.all((fin >= 18000101) & (fin <= 21991231)):
+                for i, ok in enumerate(finite_mask.tolist()):
+                    if ok:
+                        iv = int(arr[i])
+                        y, rem = divmod(iv, 10000)
+                        mo, d = divmod(rem, 100)
+                        if 1 <= mo <= 12 and 1 <= d <= 31:
+                            out[i] = f"{y:04d}-{mo:02d}-{d:02d}"
+                        else:
+                            out[i] = str(iv)
+                return out
+
+    # 2) Calendar-exact "months since YYYY-MM-DD" & "years since YYYY-MM-DD" (JMA-MLR, WOA23)
+    m_my = re.match(
+        r"^\s*(months?|years?)\s+since\s+(\d{4})-(\d{1,2})-(\d{1,2})",
+        u_norm,
+        flags=re.IGNORECASE,
+    )
+    if m_my and finite_mask.any():
+        mult = 12 if m_my.group(1).lower().startswith("year") else 1
+        by, bm, bd = int(m_my.group(2)), int(m_my.group(3)), int(m_my.group(4))
+        base_m = by * 12 + (bm - 1)
+        day = max(1, min(28, bd))
+        for i, ok in enumerate(finite_mask.tolist()):
+            if ok:
+                total = base_m + int(math.floor(arr[i] * mult))
+                y, mo0 = divmod(total, 12)
+                out[i] = f"{y:04d}-{mo0 + 1:02d}-{day:02d}"
+        return out
+
+    # 3) MATLAB datenum epoch "days since 0000-1-1" (BOA_Argo)
+    m_zero = re.match(r"^\s*days?\s+since\s+0{1,4}-0?1-0?1\b", u_norm, flags=re.IGNORECASE)
+    if m_zero and finite_mask.any():
         try:
-            arr = np.asarray(values, dtype=np.float64)
-            finite_mask = np.isfinite(arr)
-            out = [""] * len(values)
+            from datetime import timedelta
+            epoch = datetime(1, 1, 1)
+            for i, ok in enumerate(finite_mask.tolist()):
+                if ok:
+                    dt = epoch + timedelta(days=float(arr[i]) - 366.0)
+                    out[i] = f"{dt.year:04d}-{dt.month:02d}-{dt.day:02d}"
+            return out
+        except Exception:
+            pass
+
+    # 4) Standard cftime decode
+    if cftime is not None and u_norm and "since" in u_norm.lower():
+        try:
             if finite_mask.any():
-                dates = cftime.num2date(arr[finite_mask], units=units, calendar=cal)
+                dates = cftime.num2date(arr[finite_mask], units=u_norm, calendar=cal)
                 idx = 0
                 for i, ok in enumerate(finite_mask.tolist()):
                     if ok:
@@ -566,28 +627,93 @@ def _decode_time_values(values: list[float], units: str, calendar: str | None) -
 
 
 _DATE_PATTERNS = [
-    # YYYYMMDD (e.g. GLOBAL_DO_19600115_0p5deg_v1.nc)
-    re.compile(r"(?<!\d)((?:18|19|20|21)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)"),
+    # YYYYMMDD (skip production timestamps prefixed by P/p like P20201106)
+    (re.compile(r"(?<![pPvV\d])((?:18|19|20|21)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)"), "day"),
     # YYYY-MM-DD or YYYY_MM_DD
-    re.compile(r"(?<!\d)((?:18|19|20|21)\d{2})[-_](0[1-9]|1[0-2])[-_](0[1-9]|[12]\d|3[01])(?!\d)"),
-    # YYYY-MM or YYYY_MM
-    re.compile(r"(?<!\d)((?:18|19|20|21)\d{2})[-_](0[1-9]|1[0-2])(?!\d)"),
+    (re.compile(r"(?<!\d)((?:18|19|20|21)\d{2})[-_](0[1-9]|1[0-2])[-_](0[1-9]|[12]\d|3[01])(?!\d)"), "day"),
+    # year_YYYY_month_MM (e.g. IAPv4_Temp_monthly_1_6000m_year_1940_month_01.nc)
+    (re.compile(r"year[-_]?((?:18|19|20|21)\d{2})[-_]?month[-_]?(0[1-9]|1[0-2]|[1-9])(?!\d)", re.IGNORECASE), "month"),
+    # yYYYY_mMM (e.g. dt_global_allsat_eke_y1993_m01.nc)
+    (re.compile(r"(?<![a-zA-Z\d])y((?:18|19|20|21)\d{2})[-_]?m(0[1-9]|1[0-2]|[1-9])(?!\d)", re.IGNORECASE), "month"),
+    # YYYY-MM or YYYY_MM (two-digit month)
+    (re.compile(r"(?<!\d)((?:18|19|20|21)\d{2})[-_](0[1-9]|1[0-2])(?!\d)"), "month"),
+    # YYYY_M (single-digit month, e.g. WOD_CAS_T_S_1940_1.nc, avoiding year ranges like 1993_2018)
+    (re.compile(r"(?<!\d)((?:18|19|20|21)\d{2})[-_]([1-9])(?=[_\-.]|$)"), "month"),
     # YYYYMM (e.g. EN.4.2.2.f.analysis.c14.190001.nc)
-    re.compile(r"(?<!\d)((?:18|19|20|21)\d{2})(0[1-9]|1[0-2])(?!\d)"),
+    (re.compile(r"(?<![pPvV\d])((?:18|19|20|21)\d{2})(0[1-9]|1[0-2])(?!\d)"), "month"),
+    # Standalone 4-digit year fallback (e.g. IOCAS_pCO2_180x360x12_1992.nc, JMA_co2map_1990_v2024.nc)
+    (re.compile(r"(?<![pPvV\d])((?:18|19|20|21)\d{2})(?=[_\-.]|$)"), "year"),
 ]
 
 
 def _extract_date_and_pattern(file_path: str) -> tuple[tuple[int, int, int] | None, str]:
+    date_tuple, pattern_key, _prec = _extract_date_detail(file_path)
+    return date_tuple, pattern_key
+
+
+def _extract_date_detail(file_path: str) -> tuple[tuple[int, int, int] | None, str, str]:
     name = os.path.basename(file_path)
-    for pat in _DATE_PATTERNS:
+    for pat, precision in _DATE_PATTERNS:
         m = pat.search(name)
         if m:
             y = int(m.group(1))
-            mo = int(m.group(2))
+            mo = int(m.group(2)) if m.lastindex and m.lastindex >= 2 else 1
             d = int(m.group(3)) if m.lastindex and m.lastindex >= 3 else 15
             pattern_key = name[: m.start()] + "<DATE>" + name[m.end() :]
-            return (y, mo, d), pattern_key
-    return None, name
+            return (y, mo, d), pattern_key, precision
+    return None, name, "none"
+
+
+def _detect_single_file_time(ds: nc.Dataset, file_path: str, full_meta: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Detect timestamp for a single NetCDF file from its time variable (if length 1 and valid)
+    or cleanly from its filename (covers 0-time satellite files & broken-units files)."""
+    time_names = {"time", "valid_time", "t", "date_time", "juld"}
+    for m in full_meta:
+        nm = str(m.get("name") or "").lower()
+        if nm in time_names and m.get("shape") and m["shape"][0] == 1:
+            try:
+                _, tv = resolve_group_and_var(ds, m["name"])
+                raw = np.asarray(tv[:1], dtype=np.float64).ravel()
+                attrs = m.get("attributes") or {}
+                u_val = attrs.get("units", "")
+                if isinstance(u_val, list):
+                    u_val = u_val[0] if u_val else ""
+                cal_val = attrs.get("calendar", "standard")
+                if isinstance(cal_val, list):
+                    cal_val = cal_val[0] if cal_val else "standard"
+                dec = _decode_time_values(raw.tolist(), str(u_val), str(cal_val))
+                if dec and len(dec[0]) >= 7 and dec[0][:4].isdigit():
+                    parts = dec[0].split("-")
+                    y, mo = int(parts[0]), int(parts[1])
+                    d = int(parts[2]) if len(parts) >= 3 else 15
+                    return {
+                        "label": dec[0][:10],
+                        "source": "time_var",
+                        "year": y,
+                        "month": mo,
+                        "day": d,
+                        "precision": "day",
+                    }
+            except Exception:
+                pass
+    dt, _pk, prec = _extract_date_detail(file_path)
+    if dt is not None:
+        y, mo, d = dt
+        if prec == "year":
+            lbl = f"{y:04d}"
+        elif prec == "month":
+            lbl = f"{y:04d}-{mo:02d}"
+        else:
+            lbl = f"{y:04d}-{mo:02d}-{d:02d}"
+        return {
+            "label": lbl,
+            "source": "filename",
+            "year": y,
+            "month": mo,
+            "day": d,
+            "precision": prec,
+        }
+    return None
 
 
 def _group_consistent_multi_files(paths: list[str]) -> tuple[list[str], list[str], list[tuple[int, int, int] | None]]:
@@ -1283,6 +1409,7 @@ class SessionStore:
         session_lock = threading.Lock()
         global_attrs, variables, full_meta = collect_dataset_summary(ds)
         meta_by_name = {m["name"]: m for m in full_meta}
+        detected_time = _detect_single_file_time(ds, resolved, full_meta)
         sid = secrets.token_hex(16)
 
         with self._lock:
@@ -1306,6 +1433,7 @@ class SessionStore:
             "variables": variables,
             "globalAttributes": global_attrs,
             "fullMetadata": full_meta,
+            "detectedTime": detected_time,
         }
 
     def open_multi(self, file_paths: list[str]) -> dict[str, Any]:
@@ -1553,6 +1681,20 @@ def _fast_mask_and_scale(var: nc.Variable, raw: np.ndarray, target_dtype: Any) -
         arr += target_dtype(offset_val)
     if bad is not None:
         arr[bad] = np.nan
+
+    # Guard undocumented float sentinels (e.g. MPI_SOM-FFN 1e+20 without _FillValue,
+    # GLODAP chla -9999.0 alongside _FillValue=NaN, NetCDF default 9.96921e36)
+    if arr.dtype.kind == "f" and arr.size >= 16:
+        huge = np.abs(arr) >= 9.99e19
+        if np.any(huge):
+            arr[huge] = np.nan
+        # Exact classic negative/positive sentinels only when valid moderate data coexist
+        for sentinel in (-9999.0, -9999.9, -99999.0, 99999.0):
+            s_mask = arr == sentinel
+            if np.any(s_mask):
+                normal = np.isfinite(arr) & (~s_mask) & (np.abs(arr) < 5000.0)
+                if np.any(normal):
+                    arr[s_mask] = np.nan
     return arr
 
 
