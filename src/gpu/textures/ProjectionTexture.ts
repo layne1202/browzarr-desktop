@@ -339,6 +339,15 @@ export function reproject(resolution: number = 360){
     const height = yArray.length;
     if (width < 2 || height < 2) return;
 
+    // Ensure non-uniform latitude/longitude grids (e.g. GLOBAL_DO Mercator-stretched 545-row grid)
+    // keep exact geographic remapBorders so land_mask.webp, coastlines, and GPU basin masks align pixel-perfectly.
+    if (!isUniformStep(xArray) || !isUniformStep(yArray)) {
+        createIrregularUV(xArray, yArray, flipY);
+    } else if (remapBorders) {
+        remapBorders.dispose();
+        useGlobalStore.setState({ remapBorders: undefined });
+    }
+
     const [xMinRaw, xMaxRaw] = ArrayMinMax(xArray);
     const [yMinRaw, yMaxRaw] = ArrayMinMax(yArray);
     const adjustedResolution = Math.max(64, Math.min(1024, resolution));

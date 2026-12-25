@@ -26,6 +26,26 @@ export const useDimAxis = () => {
     return arrays
 }
 
+export const useGeoDimAxis = () => {
+    const {dimArrays, flipY} = useGlobalStore(useShallow(s => ({
+        dimArrays: s.dimArrays, flipY: s.flipY})));
+    const {zSlice, ySlice, xSlice} = usePlotStore(useShallow(s => ({
+        zSlice:s.zSlice, ySlice:s.ySlice, xSlice:s.xSlice
+    })));
+    const {zIdx, yIdx, xIdx} = useAxisIndices();
+    return useMemo(()=>{
+        const zArray = dimArrays[zIdx]?.slice(zSlice[0], zSlice[1]?? undefined);
+        const rawYArray = dimArrays[yIdx]?.slice(ySlice[0], ySlice[1]?? undefined);
+        const xArray = dimArrays[xIdx]?.slice(xSlice[0], xSlice[1]?? undefined);
+        return {
+            zArray,
+            rawYArray,
+            yArray: (flipY && rawYArray ? rawYArray.toReversed() : rawYArray),
+            xArray
+        }
+    },[dimArrays,zSlice,ySlice,xSlice, zIdx, yIdx, xIdx, flipY])
+}
+
 export const getAxisDimAxis = () => {
     const {axisDimArrays} = useGlobalStore.getState();
     const {zSlice, ySlice, xSlice} = usePlotStore.getState();

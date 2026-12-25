@@ -5,7 +5,7 @@ import * as THREE from "three/webgpu";
 import { usePlotStore } from "@/stores/PlotStore";
 import { useGlobalStore } from "@/stores/GlobalStore";
 import { useZarrStore } from "@/stores/ZarrStore";
-import { useDimAxis } from "@/hooks";
+import { useGeoDimAxis } from "@/hooks";
 
 function geoToSphere(lon: number, lat: number, r = 1.015): THREE.Vector3 {
   const radLat = (lat * Math.PI) / 180;
@@ -36,7 +36,7 @@ export const VectorOverlay = () => {
   const sliceZPos = usePlotStore((s) => s.sliceZPos);
   const { variables, shape, dataShape, flipY } = useGlobalStore();
   const ncModule = useZarrStore((s) => s.ncModule);
-  const { xArray, yArray } = useDimAxis();
+  const { xArray, yArray } = useGeoDimAxis();
 
   const [uvData, setUvData] = useState<{ u: ArrayLike<number>; v: ArrayLike<number>; ny: number; nx: number } | null>(null);
 

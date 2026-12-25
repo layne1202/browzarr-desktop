@@ -314,6 +314,19 @@ export const maskOut = Fn(([inUV] : [any])=>{
 	return remove
 })
 
+/** True when GPU ocean basin isolation is active and the given geographic UV (0..1 lon/lat) is outside the selected basin. */
+export const isOutsideBasin = Fn(([inUV] : [any]) => {
+    const out = bool(false).toVar('outsideBasin');
+    If(u.basinIsolate, () => {
+        //@ts-ignore .level does exist
+        const bCode = round(u.basinMaskTexture.sample(inUV).level(0).r.mul(255.0).div(32.0));
+        If(abs(bCode.sub(float(u.selectedBasinId))).greaterThan(0.25), () => {
+            out.assign(bool(true));
+        });
+    });
+    return out;
+});
+
 // --- NANNERS ---//
 export const isNaNBits = Fn(([x]: [any]) => {
   const bits = floatBitsToUint(x);

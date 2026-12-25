@@ -7,7 +7,7 @@ import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button-enhanced";
 import { usePlotStore } from "@/stores/PlotStore";
 import { useGlobalStore } from "@/stores/GlobalStore";
-import { useAxisIndices, useDimAxis } from "@/hooks";
+import { useAxisIndices, useGeoDimAxis } from "@/hooks";
 import { GetCurrentArray } from "@/lib/helpers";
 import { useLanguageStore } from "@/lib/i18n";
 import { applyUnitConversion, formatConvertedUnit } from "@/lib/unitConversion";
@@ -26,7 +26,7 @@ export const ArrayGridModal = () => {
   const unitConv = usePlotStore((s) => s.unitConversion);
   const sliceZPos = usePlotStore((s) => s.sliceZPos);
   const { dataShape, variable, units, dimNames, scalingFactors, flipY } = useGlobalStore();
-  const { xArray, yArray, zArray } = useDimAxis();
+  const { xArray, yArray, zArray } = useGeoDimAxis();
   const { xIdx, yIdx, zIdx } = useAxisIndices();
 
   const scrollRef = useRef<HTMLDivElement | null>(null);

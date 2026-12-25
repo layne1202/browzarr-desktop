@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button-enhanced";
 import { usePlotStore } from "@/stores/PlotStore";
 import { useGlobalStore } from "@/stores/GlobalStore";
 import { useColormapStore } from "@/stores/ColormapStore";
-import { useAxisIndices, useDimAxis, useValueScales } from "@/hooks";
+import { useAxisIndices, useGeoDimAxis, useValueScales } from "@/hooks";
 import { GetCurrentArray } from "@/lib/helpers";
 import { sampleColormap } from "@/gpu/textures/colormap";
 import { useLanguageStore } from "@/lib/i18n";
@@ -71,7 +71,7 @@ export const SplitCompareModal = () => {
   const unitConv = usePlotStore((s) => s.unitConversion);
   const { dataShape, variable, units, dimNames, scalingFactors, flipY } = useGlobalStore();
   const { colormap } = useColormapStore();
-  const { zArray, xArray, yArray } = useDimAxis();
+  const { zArray, xArray, yArray } = useGeoDimAxis();
   const { zIdx } = useAxisIndices();
   const valueScales = useValueScales();
 

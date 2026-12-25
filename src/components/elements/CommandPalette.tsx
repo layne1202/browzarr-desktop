@@ -10,6 +10,7 @@ import { useLanguageStore } from "@/lib/i18n";
 import { IDENTITY_CONVERSION, UNIT_PRESETS } from "@/lib/unitConversion";
 import { performFullReset, prepareCleanToolMode } from "@/lib/resetState";
 import { lonToSphereDir } from "@/data/geo/projectionPresets";
+import { BASIN_BY_ID } from "@/lib/oceanBasins";
 
 interface CmdItem {
   id: string;
@@ -62,12 +63,40 @@ export const CommandPalette = () => {
       { id: "view-vol", keywords: "volume 3d cube 体渲染", labelZh: "切换到 3D 体渲染视图", labelEn: "Switch to 3D Volume", categoryZh: "视图", categoryEn: "View", run: () => { ps().setPlotType("volume"); ps().setUseOrtho(false); } },
       { id: "reset-all", keywords: "reset r 重置 初始", labelZh: "完全重置视图与叠加态", labelEn: "Full Reset View & Overlays", categoryZh: "视图", categoryEn: "View", run: () => performFullReset() },
 
-      // Basins
-      { id: "basin-all", keywords: "global all basin 全球", labelZh: "显示全球海域", labelEn: "Show Global Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); ps().setSelectedBasinId(0); } },
-      { id: "basin-pac", keywords: "pac pacific 太平洋", labelZh: "定位太平洋视角", labelEn: "Focus Pacific Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { prepareCleanToolMode("ocean"); ps().setCentralLon(160); ps().setCameraPreset(lonToSphereDir(160)); ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); } },
-      { id: "basin-atl", keywords: "atl atlantic 大西洋", labelZh: "定位大西洋视角", labelEn: "Focus Atlantic Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { ps().setCentralLon(-35); ps().setCameraPreset(lonToSphereDir(-35)); ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); } },
-      { id: "basin-ind", keywords: "ind indian 印度洋", labelZh: "定位印度洋视角", labelEn: "Focus Indian Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { ps().setCentralLon(75); ps().setCameraPreset(lonToSphereDir(75)); ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); } },
-      { id: "basin-so", keywords: "so southern 南大洋", labelZh: "定位南大洋视角", labelEn: "Focus Southern Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { ps().setCameraPreset([0, -1, 0.2], [0, 0, 1]); ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); } },
+      // Basins (actually isolate selected basin via instant GPU mask + frame Sphere without hijacking centralLon)
+      ...([
+        { id: "basin-all", bid: 0, kw: "global all basin 全球", zh: "显示全球海域", en: "Show Global Ocean" },
+        { id: "basin-npac", bid: 2, kw: "pac npac pacific 北太平洋 太平洋", zh: "隔离并定位：北太平洋", en: "Isolate & Focus: North Pacific" },
+        { id: "basin-spac", bid: 6, kw: "spac pacific 南太平洋 太平洋", zh: "隔离并定位：南太平洋", en: "Isolate & Focus: South Pacific" },
+        { id: "basin-natl", bid: 3, kw: "atl natl atlantic 北大西洋 大西洋", zh: "隔离并定位：北大西洋", en: "Isolate & Focus: North Atlantic" },
+        { id: "basin-satl", bid: 7, kw: "satl atlantic 南大西洋 大西洋", zh: "隔离并定位：南大西洋", en: "Isolate & Focus: South Atlantic" },
+        { id: "basin-ind", bid: 4, kw: "ind indian 印度洋", zh: "隔离并定位：印度洋", en: "Isolate & Focus: Indian Ocean" },
+        { id: "basin-so", bid: 5, kw: "so southern 南大洋", zh: "隔离并定位：南大洋", en: "Isolate & Focus: Southern Ocean" },
+        { id: "basin-arc", bid: 1, kw: "arctic 北冰洋", zh: "隔离并定位：北冰洋", en: "Isolate & Focus: Arctic Ocean" },
+      ].map((b) => ({
+        id: b.id,
+        keywords: b.kw,
+        labelZh: b.zh,
+        labelEn: b.en,
+        categoryZh: "海盆",
+        categoryEn: "Basin",
+        run: () => {
+          prepareCleanToolMode("ocean");
+          ps().setShowOceanPanel(true);
+          ps().setOceanPanelTab("basins");
+          ps().setSelectedBasinId(b.bid);
+          const def = BASIN_BY_ID[b.bid];
+          if (def && ps().plotType === "sphere") {
+            const [dx, , dz] = lonToSphereDir(def.centerLon);
+            const latRad = (def.centerLat * Math.PI) / 180;
+            ps().setCameraPreset([
+              dx * Math.cos(latRad),
+              Math.sin(latRad) * 0.65,
+              dz * Math.cos(latRad),
+            ]);
+          }
+        },
+      }))),
 
       // Analysis & view tools
       { id: "tool-xsec", keywords: "section slice 截面 剖面", labelZh: "打开/关闭 2D/3D 截面图", labelEn: "Toggle Cross-Section Panel", categoryZh: "工具", categoryEn: "Tools", run: () => {

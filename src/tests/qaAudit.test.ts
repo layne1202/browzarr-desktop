@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { computeSphereFocus, lonLatToSphereDir } from "@/data/geo/projectionPresets";
 import { decodeCFTime } from "@/lib/oceanAnalytics";
 import { parseTimeUnit } from "@/lib/helpers";
+import { OCEAN_BASINS, applyBasinMaskToArray, getBasinMaskTexture } from "@/lib/oceanBasins";
 
 describe("Smart Regional Sphere Focus (computeSphereFocus)", () => {
   const fullDist = 3.67;
@@ -113,5 +114,44 @@ describe("CF Time Units (months since / years since)", () => {
     const [msY] = parseTimeUnit("years since 2000-01-01");
     expect(msM).toBeGreaterThan(25 * 86400 * 1000);
     expect(msY).toBeGreaterThan(360 * 86400 * 1000);
+  });
+});
+
+describe("ocean basin mask & GPU texture", () => {
+  it("keeps global basin focus at default 160E central meridian", () => {
+    const global = OCEAN_BASINS.find((b) => b.id === 0);
+    expect(global?.centerLon).toBe(160);
+  });
+
+  it("builds a 360x180 NearestFilter R8 GPU basin mask texture encoding id*32", () => {
+    const tex = getBasinMaskTexture();
+    expect(tex.image.width).toBe(360);
+    expect(tex.image.height).toBe(180);
+    expect(tex.flipY).toBe(false);
+    const data = tex.image.data as Uint8Array;
+    const seen = new Set<number>();
+    for (let i = 0; i < data.length; i++) seen.add(Math.round(data[i] / 32));
+    for (const id of [0, 1, 2, 3, 4, 5, 6, 7]) expect(seen.has(id)).toBe(true);
+  });
+
+  it("masks 2D, 3D, and 4D arrays accurately including 0..360 lon and descending lat", () => {
+    const lats = [35, -20];
+    const lons = [190, 75]; // 190E (=170W Pacific), 75E (Indian Ocean)
+    const shape4d = [2, 2, 2, 2]; // 4 slices x 2x2
+    const src = new Float32Array(16).fill(42);
+    const npac = applyBasinMaskToArray(src, shape4d, 2, lats, lons);
+    for (let s = 0; s < 4; s++) {
+      expect(npac[s * 4 + 0]).toBe(42);
+      expect(Number.isNaN(npac[s * 4 + 1])).toBe(true);
+      expect(Number.isNaN(npac[s * 4 + 2])).toBe(true);
+      expect(Number.isNaN(npac[s * 4 + 3])).toBe(true);
+    }
+    const indian = applyBasinMaskToArray(src, shape4d, 4, lats, lons);
+    for (let s = 0; s < 4; s++) {
+      expect(Number.isNaN(indian[s * 4 + 0])).toBe(true);
+      expect(Number.isNaN(indian[s * 4 + 1])).toBe(true);
+      expect(Number.isNaN(indian[s * 4 + 2])).toBe(true);
+      expect(indian[s * 4 + 3]).toBe(42);
+    }
   });
 });

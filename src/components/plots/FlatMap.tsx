@@ -4,7 +4,7 @@ import { useAnalysisStore } from '@/stores/AnalysisStore';
 import { useGlobalStore } from '@/stores/GlobalStore';
 import { usePlotStore } from '@/stores/PlotStore';
 import { evaluateColorMap } from '@/gpu/textures';
-import { useAxisIndices, useDimAxis } from '@/hooks';
+import { useAxisIndices, useGeoDimAxis } from '@/hooks';
 import { uniformUpdater } from '@/gpu/tsl/utils/uniformUpdater';
 import { GetCurrentArray, GetTimeSeries, parseUVCoords } from '@/lib/helpers';
 import { ThreeEvent } from '@react-three/fiber';
@@ -36,7 +36,7 @@ const FlatMap = () => {
     const {analysisDim:axis, analysisMode, analysisArray} = useAnalysisStore(useShallow(s => s))
     // --- DIMENSIONS --- //
     const {xIdx, yIdx, zIdx} = useAxisIndices()
-    const arrays = useDimAxis();
+    const arrays = useGeoDimAxis();
     const {xArray, yArray, zArray} = useMemo(()=>{
       if (analysisMode && axis){
         return{

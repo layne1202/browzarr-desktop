@@ -38,6 +38,10 @@ export const shouldSkip = (p: any, texCoord: any, maskUV: any) => {
         If(masked, () => { skip.assign(bool(true)); });
     });
 
+    If(skip.not().and(h.isOutsideBasin(maskUV)), () => {
+        skip.assign(bool(true));
+    });
+
     If(skip.not(), () => {
         texCoord.z.assign(mod(texCoord.z.add(u.animateProg), 1.0001));
         texCoord.assign(clamp(texCoord, vec3(0.0), vec3(1.0).sub(vec3(EPSILON))));

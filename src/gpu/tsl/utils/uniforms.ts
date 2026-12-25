@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { Data3DTexture, DataTexture, Texture } from 'three/webgpu';
 import { texture, uniform, bool, float, int, vec2, vec3, vec4, color, texture3D } from 'three/tsl';
+import { getBasinMaskTexture } from '@/lib/oceanBasins';
 
 const placeholder3D = () => {
     const t = new THREE.Data3DTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, 1);
@@ -66,6 +67,8 @@ export const animateProg = uniform( float() );
 export const nanAlpha = uniform( float() );
 export const volumeNanAlpha = uniform( float(0.0) );
 export const basinIsolate = uniform( bool(false) );
+export const selectedBasinId = uniform( int(0) );
+export const basinMaskTexture = texture( getBasinMaskTexture() );
 export const otherOceanColor = uniform( color( '#2b3d54' ) );
 export const nanColor = uniform( color() );
 export const maskValue = uniform( int() );

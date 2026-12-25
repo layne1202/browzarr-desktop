@@ -10,7 +10,7 @@ import { useGlobalStore } from "@/stores/GlobalStore";
 import { usePlotStore } from "@/stores/PlotStore";
 import { useColormapStore } from "@/stores/ColormapStore";
 import { useAnalysisStore } from "@/stores/AnalysisStore";
-import { useAxisIndices, useDimAxis, useValueScales } from "@/hooks";
+import { useAxisIndices, useGeoDimAxis, useValueScales } from "@/hooks";
 import { GetCurrentArray, parseLoc } from "@/lib/helpers";
 import { sampleColormap } from "@/gpu/textures/colormap";
 import { useLanguageStore } from "@/lib/i18n";
@@ -231,7 +231,7 @@ export const CrossSectionPanel = () => {
     useShallow((s) => ({ analysisMode: s.analysisMode, analysisArray: s.analysisArray }))
   );
   const { xIdx, yIdx, zIdx } = useAxisIndices();
-  const { xArray, yArray, zArray } = useDimAxis();
+  const { xArray, yArray, zArray } = useGeoDimAxis();
   const valueScales = useValueScales();
   const bgVar = useCSSVariable("--background");
   const isLightTheme = (bgVar ?? "").trim().toLowerCase() === "white" || (bgVar ?? "").includes("255, 255, 255");

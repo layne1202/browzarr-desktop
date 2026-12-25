@@ -82,6 +82,7 @@ export function uniformUpdater(){
         u.nanAlpha.value = 1 - nanTransparency;
         u.volumeNanAlpha.value = volumeNanVisible ? (1 - nanTransparency) : 0.0;
         u.basinIsolate.value = selectedBasinId !== 0;
+        u.selectedBasinId.value = selectedBasinId;
         u.cScale.value = cScale;
         u.threshold.value.set(valueRange[0], valueRange[1]);
         u.latBounds.value.set(latBounds[0], latBounds[1]);

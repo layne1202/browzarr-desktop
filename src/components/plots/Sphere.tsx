@@ -3,7 +3,7 @@ import { uniformUpdater } from '@/gpu/tsl/utils/uniformUpdater';
 import { useAnalysisStore } from '@/stores/AnalysisStore';
 import { useGlobalStore } from '@/stores/GlobalStore';
 import { usePlotStore } from '@/stores/PlotStore';
-import { useDimAxis, useAxisIndices } from '@/hooks';
+import { useGeoDimAxis, useAxisIndices } from '@/hooks';
 import { useCoordBounds } from '@/hooks/useCoordBounds';
 import { GetCurrentArray, GetTimeSeries, parseUVCoords } from '@/lib/helpers';
 import { useMemo, useEffect } from 'react';
@@ -38,7 +38,7 @@ export const Sphere = () => {
          selectedBasinId: s.selectedBasinId
       })))
     const {analysisMode, analysisArray} = useAnalysisStore(useShallow(s => s))   
-    const {xArray, yArray, zArray} = useDimAxis();
+    const {xArray, yArray, zArray} = useGeoDimAxis();
     const {xIdx, yIdx, zIdx} = useAxisIndices();
     const dimSlices = [zArray, yArray, xArray];
     const geometry = useMemo(() => new THREE.IcosahedronGeometry(1, sphereResolution), [sphereResolution]);

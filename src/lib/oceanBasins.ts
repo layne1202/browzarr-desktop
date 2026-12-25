@@ -1,4 +1,6 @@
+import * as THREE from 'three/webgpu';
 import basinData from '@/data/geo/oceanBasins1deg.json';
+import { DEFAULT_CENTRAL_LON } from '@/data/geo/projectionPresets';
 
 export interface OceanBasinDef {
   id: number;
@@ -17,7 +19,7 @@ export interface OceanBasinDef {
  * with Pacific (2) and Atlantic (3) further split along the equator (lat = 0).
  */
 export const OCEAN_BASINS: OceanBasinDef[] = [
-  { id: 0, key: 'global', nameZh: '全球海洋', nameEn: 'Global Ocean', shortZh: '全球', color: '#38bdf8', centerLon: -150, centerLat: 10 },
+  { id: 0, key: 'global', nameZh: '全球海洋', nameEn: 'Global Ocean', shortZh: '全球', color: '#38bdf8', centerLon: DEFAULT_CENTRAL_LON, centerLat: 10 },
   { id: 2, key: 'npac', nameZh: '北太平洋', nameEn: 'North Pacific', shortZh: '北太', color: '#2563eb', centerLon: -165, centerLat: 28 },
   { id: 6, key: 'spac', nameZh: '南太平洋', nameEn: 'South Pacific', shortZh: '南太', color: '#0ea5e9', centerLon: -135, centerLat: -22 },
   { id: 3, key: 'natl', nameZh: '北大西洋', nameEn: 'North Atlantic', shortZh: '北大', color: '#10b981', centerLon: -40, centerLat: 32 },
@@ -32,6 +34,28 @@ export const BASIN_BY_ID: Record<number, OceanBasinDef> = Object.fromEntries(
 );
 
 let decodedMask: Uint8Array | null = null;
+let gpuBasinTexture: THREE.DataTexture | null = null;
+
+/** Encodes basin ID (0..7) as id*32 in a tiny 360x180 (64 KB) R8 DataTexture for instant GPU masking. */
+export function getBasinMaskTexture(): THREE.DataTexture {
+  if (gpuBasinTexture) return gpuBasinTexture;
+  const mask = getBasinMask1Deg();
+  const { ny, nx } = basinData as { ny: number; nx: number };
+  const texData = new Uint8Array(ny * nx);
+  for (let i = 0; i < texData.length; i++) {
+    texData[i] = Math.min(255, mask[i] * 32);
+  }
+  const tex = new THREE.DataTexture(texData, nx, ny, THREE.RedFormat, THREE.UnsignedByteType);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = false;
+  tex.flipY = false;
+  tex.needsUpdate = true;
+  gpuBasinTexture = tex;
+  return tex;
+}
 
 export function getBasinMask1Deg(): Uint8Array {
   if (decodedMask) return decodedMask;
@@ -114,7 +138,7 @@ export function buildGridBasinMask(
   return out;
 }
 
-/** Masks an array (2D [ny*nx] or 3D [nz*ny*nx]) to keep only the selected basin. */
+/** Masks an array (2D [ny*nx], 3D [nz*ny*nx], or ND [...lead*ny*nx]) to keep only the selected basin. */
 export function applyBasinMaskToArray(
   src: ArrayLike<number>,
   shape: number[],
@@ -129,7 +153,7 @@ export function applyBasinMaskToArray(
   }
   const ny = shape[shape.length - 2];
   const nx = shape[shape.length - 1];
-  const nz = shape.length >= 3 ? shape[0] : 1;
+  const nz = shape.length >= 3 ? shape.slice(0, -2).reduce((a, b) => a * b, 1) : 1;
   if (yArray.length < ny || xArray.length < nx) {
     for (let i = 0; i < src.length; i++) out[i] = src[i];
     return out;
@@ -138,6 +162,7 @@ export function applyBasinMaskToArray(
   const stride = ny * nx;
   for (let z = 0; z < nz; z++) {
     const off = z * stride;
+    if (off + stride > src.length) break;
     for (let i = 0; i < stride; i++) {
       out[off + i] = mask2d[i] ? src[off + i] : NaN;
     }

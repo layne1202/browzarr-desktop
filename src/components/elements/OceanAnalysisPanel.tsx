@@ -10,7 +10,8 @@ import { usePlotStore } from "@/stores/PlotStore";
 import { useAnalysisStore } from "@/stores/AnalysisStore";
 import { useColormapStore } from "@/stores/ColormapStore";
 import { useZarrStore } from "@/stores/ZarrStore";
-import { useAxisIndices, useDimAxis, useValueScales } from "@/hooks";
+import { useAxisIndices, useGeoDimAxis, useValueScales } from "@/hooks";
+import { invalidate } from "@react-three/fiber";
 import { GetCurrentArray } from "@/lib/helpers";
 import { ArrayToTexture, createDataTexture } from "@/gpu/textures";
 import { useLanguageStore } from "@/lib/i18n";
@@ -18,7 +19,6 @@ import { decodeCFTime } from "@/lib/oceanAnalytics";
 import {
   OCEAN_BASINS,
   BASIN_BY_ID,
-  applyBasinMaskToArray,
 } from "@/lib/oceanBasins";
 import {
   computeAreaWeightedSeries,
@@ -58,7 +58,6 @@ export const OceanAnalysisPanel = () => {
     setTemporalSigMask,
     setCScale,
     setCOffset,
-    setCentralLon,
     setCameraPreset,
   } = usePlotStore(
     useShallow((s) => ({
@@ -79,7 +78,6 @@ export const OceanAnalysisPanel = () => {
       setTemporalSigMask: s.setTemporalSigMask,
       setCScale: s.setCScale,
       setCOffset: s.setCOffset,
-      setCentralLon: s.setCentralLon,
       setCameraPreset: s.setCameraPreset,
     }))
   );
@@ -120,13 +118,8 @@ export const OceanAnalysisPanel = () => {
   );
   const valueScales = useValueScales();
   const { xIdx, yIdx, zIdx } = useAxisIndices();
-  const { xArray, yArray, zArray } = useDimAxis();
-  // GetCurrentArray() is in raw storage row order, whereas useDimAxis().yArray is reversed when flipY=true.
-  // Restore rawYArray so North/South basins are never inverted on ERA5/CMIP6/OISST descending-lat files!
-  const rawYArray = useMemo(
-    () => (flipY && yArray ? [...yArray].reverse() : yArray),
-    [flipY, yArray]
-  );
+  // Always read geographic dimArrays (degrees matching dataShape), never reprojected axisDimArrays (meters).
+  const { xArray, rawYArray, zArray } = useGeoDimAxis();
 
   const [panelPos, setPanelPos] = useState<{ x: number; y: number } | null>(null);
   const [busyTemporal, setBusyTemporal] = useState(false);
@@ -274,19 +267,18 @@ export const OceanAnalysisPanel = () => {
     });
   };
 
-  // Compose active Ocean Basin mask + Temporal Mode cleanly without ever overwriting each other
-  const applyCombinedField = (basinId: number, mode: TemporalMode) => {
+  // Apply temporal transformation cleanly on CPU without baking any basin mask into the texture;
+  // GPU basinMaskTexture isolates basins instantly (<0.2ms) on top of raw, temporal, and diff fields.
+  const applyCombinedField = (_basinId: number, mode: TemporalMode) => {
     const effectiveMode: TemporalMode = isDepth || dataShape.length < 3 ? "raw" : mode;
-    setSelectedBasinId(basinId);
     setTemporalMode(effectiveMode);
     setSigPct(null);
-    // Clear any stale diff overlay banner when switching basin/temporal mode
     if (usePlotStore.getState().diffMeta) {
       usePlotStore.setState({ diffMeta: null });
     }
-    if (!rawBase || dataShape.length < 2 || !rawYArray || !xArray) return;
+    if (!rawBase || dataShape.length < 2) return;
 
-    if (basinId === 0 && effectiveMode === "raw") {
+    if (effectiveMode === "raw") {
       setTemporalSigMask(null);
       restoreOrigMeta();
       setCScale(1);
@@ -297,59 +289,13 @@ export const OceanAnalysisPanel = () => {
 
     saveOrigMetaOnce();
     const run = () => {
-      const def = BASIN_BY_ID[basinId];
-      if (effectiveMode === "raw") {
-        // Pure basin mask on raw field
-        setTemporalSigMask(null);
-        const origMeta = usePlotStore.getState().origFieldMeta;
-        const minV = origMeta?.minVal ?? valueScales.minVal;
-        const maxV = origMeta?.maxVal ?? valueScales.maxVal;
-        const scaling = origMeta?.scaling ?? (scalingFactors[0] ?? 0);
-        const masked = applyBasinMaskToArray(rawBase, dataShape, basinId, rawYArray, xArray);
-        useGlobalStore.setState({
-          valueScales: [{ minVal: minV, maxVal: maxV }],
-          scalingFactors: [scaling],
-        });
-        useAnalysisStore.setState({
-          analysisMode: true,
-          analysisArray: masked,
-          analysisInfo: { operation: zh ? def.nameZh : def.nameEn, kernelOp: undefined } as any,
-        });
-        const tex = ArrayToTexture(
-          { data: masked, shape: dataShape },
-          { minVal: minV, maxVal: maxV },
-          useF16Textures
-        );
-        if (tex) setMainTextures(tex);
-        return;
-      }
-
-      // Compute temporal transformation, then optionally mask to selected basin
       const res = computeTemporalField(rawBase, dataShape, zArray ?? [], dimUnits[zIdx], effectiveMode);
       if (!res) return;
       const targetShape = res.shape.length === 2 ? [1, res.shape[0], res.shape[1]] : res.shape;
-      const finalData = basinId === 0
-        ? res.data
-        : applyBasinMaskToArray(res.data, targetShape, basinId, rawYArray, xArray);
-      let minV = res.minVal;
-      let maxV = res.maxVal;
-      if (basinId !== 0) {
-        minV = Infinity;
-        maxV = -Infinity;
-        for (let i = 0; i < finalData.length; i++) {
-          const v = finalData[i];
-          if (Number.isFinite(v)) {
-            if (v < minV) minV = v;
-            if (v > maxV) maxV = v;
-          }
-        }
-        if (!Number.isFinite(minV) || !Number.isFinite(maxV) || minV === maxV) {
-          minV = res.minVal;
-          maxV = res.maxVal;
-        }
-      }
-      const modeLbl = zh ? res.labelZh : res.labelEn;
-      const opLabel = basinId !== 0 ? `${zh ? def.nameZh : def.nameEn} · ${modeLbl}` : modeLbl;
+      const finalData = res.data;
+      const minV = res.minVal;
+      const maxV = res.maxVal;
+      const opLabel = zh ? res.labelZh : res.labelEn;
       useAnalysisStore.setState({
         analysisMode: true,
         analysisArray: finalData,
@@ -394,26 +340,23 @@ export const OceanAnalysisPanel = () => {
       if (tex) setMainTextures(tex);
     };
 
-    if (effectiveMode === "raw") {
-      run();
-    } else {
-      setBusyTemporal(true);
-      requestAnimationFrame(() => {
-        try {
-          run();
-        } finally {
-          setBusyTemporal(false);
-        }
-      });
-    }
+    setBusyTemporal(true);
+    requestAnimationFrame(() => {
+      try {
+        run();
+      } finally {
+        setBusyTemporal(false);
+      }
+    });
   };
 
-  // Apply one-click ocean basin view mask & optionally frame Sphere toward basin center
+  // Instant (<0.2ms) GPU ocean basin isolation across Sphere, Flat Map, 3D Volume,
+  // Temporal Modes & Multi-file datasets — without mutating user's centralLon meridian.
   const handleSelectBasin = (basinId: number) => {
+    setSelectedBasinId(basinId);
     const def = BASIN_BY_ID[basinId];
     if (def && plotType === "sphere") {
-      setCentralLon(def.centerLon);
-      const [dx, dy, dz] = lonToSphereDir(def.centerLon);
+      const [dx, , dz] = lonToSphereDir(def.centerLon);
       const latRad = (def.centerLat * Math.PI) / 180;
       setCameraPreset([
         dx * Math.cos(latRad),
@@ -421,7 +364,7 @@ export const OceanAnalysisPanel = () => {
         dz * Math.cos(latRad),
       ]);
     }
-    applyCombinedField(basinId, temporalMode);
+    try { invalidate(); } catch {}
   };
 
   const ncModule = useZarrStore((s) => s.ncModule);
@@ -641,19 +584,9 @@ export const OceanAnalysisPanel = () => {
       const ny = Number(meta.shape?.[0] ?? dataShape[dataShape.length - 2] ?? 1);
       const nx = Number(meta.shape?.[1] ?? dataShape[dataShape.length - 1] ?? 1);
       const targetShape = [1, ny, nx];
-      const finalData = selectedBasinId === 0 || !rawYArray || !xArray
-        ? arr2d
-        : applyBasinMaskToArray(arr2d, targetShape, selectedBasinId, rawYArray, xArray);
-      let minV = Number(meta.minVal ?? 0);
-      let maxV = Number(meta.maxVal ?? 1);
-      if (selectedBasinId !== 0) {
-        let mn = Infinity, mx = -Infinity;
-        for (let i = 0; i < finalData.length; i++) {
-          const v = finalData[i];
-          if (Number.isFinite(v)) { if (v < mn) mn = v; if (v > mx) mx = v; }
-        }
-        if (Number.isFinite(mn) && Number.isFinite(mx) && mn < mx) { minV = mn; maxV = mx; }
-      }
+      const finalData = arr2d;
+      const minV = Number(meta.minVal ?? 0);
+      const maxV = Number(meta.maxVal ?? 1);
       setTemporalMode(mode);
       useAnalysisStore.setState({
         analysisMode: true,

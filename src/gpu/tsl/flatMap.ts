@@ -23,6 +23,9 @@ const maskAndBorder = (thisUV: any) =>{
         const lm = u.maskTexture.sample(thisUV).r;
         If(lm.lessThan(0.5), () => {
             maskColor.assign(vec4(u.nanColor, 1.0));
+        }).ElseIf(h.isOutsideBasin(thisUV), () => {
+            // Other ocean basins stay cleanly blank on Flat Map while land stays gray for orientation
+            maskColor.assign(vec4(0.0));
         });
     });
     const borderColor = select(isBorder, vec4(u.borderColor, 1), vec4(-1));
