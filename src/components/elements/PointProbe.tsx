@@ -7,19 +7,29 @@ import { usePlotStore } from "@/stores/PlotStore";
 import { useGlobalStore } from "@/stores/GlobalStore";
 import { useLanguageStore } from "@/lib/i18n";
 import { getBasinLabel } from "@/lib/oceanBasins";
+import { applyUnitConversion, formatConvertedUnit } from "@/lib/unitConversion";
 
 function fmtDeg(val: number, pos: string, neg: string): string {
   const dir = val >= 0 ? pos : neg;
   return `${Math.abs(val).toFixed(2)}°${dir}`;
 }
 
+function fmtDimLabel(label: string): string {
+  return label.replace(/(-?\d+\.\d{3,})/g, (m) => {
+    const n = Number(m);
+    if (!Number.isFinite(n)) return m;
+    return Math.abs(n) >= 100 ? n.toFixed(1) : n.toFixed(2);
+  });
+}
+
 export const PointProbe = () => {
   const zh = useLanguageStore((s) => s.language === "zh");
   const borderCompatible = useGlobalStore((s) => s.borderCompatible);
-  const { probeInfo, probePinned, setProbePinned, setProbeInfo } = usePlotStore(
+  const { probeInfo, probePinned, unitConversion, setProbePinned, setProbeInfo } = usePlotStore(
     useShallow((s) => ({
       probeInfo: s.probeInfo,
       probePinned: s.probePinned,
+      unitConversion: s.unitConversion,
       setProbePinned: s.setProbePinned,
       setProbeInfo: s.setProbeInfo,
     }))
@@ -34,16 +44,18 @@ export const PointProbe = () => {
     : `x=${Math.round(probeInfo.lon)}, y=${Math.round(probeInfo.lat)}`;
   const basinName = isGeo ? getBasinLabel(probeInfo.basinId, zh) : null;
   const valValid = probeInfo.value !== null && Number.isFinite(probeInfo.value);
+  const convVal = valValid ? applyUnitConversion(probeInfo.value!, unitConversion) : NaN;
+  const convUnit = formatConvertedUnit(probeInfo.unit, unitConversion);
   const valStr = valValid
-    ? `${Math.abs(probeInfo.value!) >= 100 ? probeInfo.value!.toFixed(2) : probeInfo.value!.toFixed(3)}${probeInfo.unit ? ` ${probeInfo.unit}` : ""}`
+    ? `${Math.abs(convVal) >= 100 ? convVal.toFixed(2) : convVal.toFixed(3)}${convUnit ? ` ${convUnit}` : ""}`
     : isGeo
       ? (zh ? "NaN / 陆地" : "NaN / Land")
       : "NaN";
 
   const handleCopy = () => {
     const text = isGeo
-      ? `${probeInfo.lat.toFixed(3)}, ${probeInfo.lon.toFixed(3)}, ${valValid ? probeInfo.value!.toPrecision(6) : "NaN"}${probeInfo.unit ? ` ${probeInfo.unit}` : ""} (${basinName})`
-      : `${Math.round(probeInfo.lon)}, ${Math.round(probeInfo.lat)}, ${valValid ? probeInfo.value!.toPrecision(6) : "NaN"}${probeInfo.unit ? ` ${probeInfo.unit}` : ""}`;
+      ? `${probeInfo.lat.toFixed(3)}, ${probeInfo.lon.toFixed(3)}, ${valValid ? convVal.toPrecision(6) : "NaN"}${convUnit ? ` ${convUnit}` : ""} (${basinName})`
+      : `${Math.round(probeInfo.lon)}, ${Math.round(probeInfo.lat)}, ${valValid ? convVal.toPrecision(6) : "NaN"}${convUnit ? ` ${convUnit}` : ""}`;
     navigator.clipboard?.writeText(text).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
@@ -67,7 +79,7 @@ export const PointProbe = () => {
       {probeInfo.dimLabel && (
         <>
           <span className="h-3 w-px bg-border/80" />
-          <span className="font-mono text-muted-foreground tabular-nums">{probeInfo.dimLabel}</span>
+          <span className="font-mono text-muted-foreground tabular-nums">{fmtDimLabel(probeInfo.dimLabel)}</span>
         </>
       )}
       <span className="h-3 w-px bg-border/80" />

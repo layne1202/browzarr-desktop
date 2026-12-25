@@ -2,6 +2,7 @@ import { useGlobalStore } from '@/stores/GlobalStore';
 import { useZarrStore } from '@/stores/ZarrStore';
 import { usePlotStore } from '@/stores/PlotStore';
 import { useAnalysisStore } from '@/stores/AnalysisStore';
+import { IDENTITY_CONVERSION } from '@/lib/unitConversion';
 
 interface OpenResponse {
   ok: boolean;
@@ -191,6 +192,14 @@ export async function loadNativeNetCDF(filePath: string, explicitToken?: string)
       showIsoSurface: false,
       cScale: 1,
       cOffset: 0,
+      unitConversion: IDENTITY_CONVERSION,
+      hoverCoord: null,
+      sliceDragLabel: null,
+      showVectorOverlay: false,
+      showArrayGrid: false,
+      showSplitCompare: false,
+      showPythonExportModal: false,
+      exportBbox: null,
       activeFilePaths: data.paths && data.paths.length > 0 ? data.paths : [filePath],
     });
     useGlobalStore.setState({
@@ -261,6 +270,14 @@ export async function loadMultiNativeNetCDF(filePaths: string[], explicitToken?:
       showIsoSurface: false,
       cScale: 1,
       cOffset: 0,
+      unitConversion: IDENTITY_CONVERSION,
+      hoverCoord: null,
+      sliceDragLabel: null,
+      showVectorOverlay: false,
+      showArrayGrid: false,
+      showSplitCompare: false,
+      showPythonExportModal: false,
+      exportBbox: null,
       activeFilePaths: data.paths ?? filePaths,
     });
     useGlobalStore.setState({

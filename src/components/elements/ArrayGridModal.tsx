@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RiCloseLargeLine } from "react-icons/ri";
 import { Download } from "lucide-react";
@@ -41,6 +41,18 @@ export const ArrayGridModal = () => {
   const nz = is3D ? dataShape[0] : 1;
   const ny = is3D ? dataShape[1] : (dataShape[0] ?? 1);
   const nx = is3D ? dataShape[2] : (dataShape[1] ?? 1);
+
+  useEffect(() => {
+    setZLevel(null);
+    setScrollTop(0);
+    setScrollLeft(0);
+    setJumpR("0");
+    setJumpC("0");
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+      scrollRef.current.scrollLeft = 0;
+    }
+  }, [variable, nz, ny, nx]);
   const safeZ = Math.max(
     0,
     Math.min(nz - 1, zLevel ?? Math.round(sliceZPos * Math.max(nz - 1, 1)))

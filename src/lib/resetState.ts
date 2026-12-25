@@ -6,6 +6,7 @@ import { invalidate } from "@react-three/fiber";
 import { createDataTexture } from "@/gpu/textures";
 import { reproject, resetProjection } from "@/gpu/textures/ProjectionTexture";
 import { DEFAULT_CENTRAL_LON, DEFAULT_NATIVE_CRS } from "@/data/geo/projectionPresets";
+import { IDENTITY_CONVERSION } from "@/lib/unitConversion";
 import { getAxisIndices } from "@/hooks/useAxisIndices";
 
 /**
@@ -75,6 +76,12 @@ export function performFullReset(): void {
     origFieldMeta: null,
     showIsoSurface: false,
     diffMeta: null,
+    // Clear unit conversion, crosshair, gizmo drag badge, vectors & export crop
+    unitConversion: IDENTITY_CONVERSION,
+    hoverCoord: null,
+    sliceDragLabel: null,
+    showVectorOverlay: false,
+    exportBbox: null,
     // Default central meridian & trigger smooth camera reset
     centralLon: DEFAULT_CENTRAL_LON,
     resetCamera: !plot.resetCamera,

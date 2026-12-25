@@ -408,6 +408,18 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     usePlotStore.setState({overRideCamera: false}) // Allow camera updating
   },[cameraPosition])
 
+  // Expose OrbitControls so 3D slice gizmo drags lock camera orbit cleanly
+  useEffect(() => {
+    const cam = cameraRef.current;
+    if (!cam) return;
+    cam.userData.controls = orbitRef.current;
+    return () => {
+      if (cam.userData?.controls === orbitRef.current) {
+        delete cam.userData.controls;
+      }
+    };
+  });
+
   return (
     <OrbitControls 
       ref={orbitRef} 

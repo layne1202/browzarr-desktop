@@ -371,6 +371,8 @@ export const usePlotStore = create<PlotState>((set, get) => ({
     showSliceY: false,
     showSliceZ: false,
     transectMode: false,
+    hoverCoord: null,
+    sliceDragLabel: null,
   }),
   setCameraPreset: (dir, up) => set((s) => ({ cameraPreset: { dir, up, nonce: (s.cameraPreset?.nonce ?? 0) + 1 } })),
   setTransectMode: (transectMode) => set({ transectMode }),

@@ -59,19 +59,31 @@ const sphereColor = Fn( () => {
     const aPosition = positionGeometry.toVar('aPosition');
     const sampleCoord = giveUV(aPosition).toVar('sampleCoord');
     If( inUnitSquare( sampleCoord ), () => {
-        If(u.remapBorders, ()=>{
-            sampleCoord.xy.assign(texture(u.remapTexture, h.realCoords(sampleCoord.xy)))
-        })
-        const {localCoord, textureIdx} = h.getLocalCoord(sampleCoord)
-        // Scale up
-        localCoord.assign( fract( localCoord ) );
-        const s = h.sampleSurfaceColor(localCoord, textureIdx);
-        If(u.basinIsolate.and(s.color.a.lessThan(0.05)), () => {
-            // Paint masked-out ocean basins with an opaque muted ocean tint on 3D Sphere
-            // so the globe stays solid (no see-through to back hemisphere) and clearly separated from gray land.
-            Color.assign(vec4(u.otherOceanColor, 1.0));
+        const mappedValid = float(1.0).toVar('mappedValid');
+        If(u.reproject, ()=>{
+            // Look up exact non-uniform/irregular (lon, lat) -> data texel UV using true geographic coords
+            const gUV = h.giveMaskUV(aPosition).toVar('gUV');
+            If(u.is360, () => {
+                gUV.x.assign(fract(gUV.x.add(0.5)));
+            });
+            const remapped = texture(u.remapTexture, gUV).toVar('remappedUV');
+            sampleCoord.xy.assign(remapped.xy);
+            mappedValid.assign(remapped.z);
+        });
+        If(mappedValid.lessThan(0.5), () => {
+            Color.assign(vec4(u.nanColor, u.nanAlpha));
         }).Else(() => {
-            Color.assign(s.color);
+            const {localCoord, textureIdx} = h.getLocalCoord(sampleCoord)
+            // Scale up
+            localCoord.assign( fract( localCoord ) );
+            const s = h.sampleSurfaceColor(localCoord, textureIdx);
+            If(u.basinIsolate.and(s.color.a.lessThan(0.05)), () => {
+                // Paint masked-out ocean basins with an opaque muted ocean tint on 3D Sphere
+                // so the globe stays solid (no see-through to back hemisphere) and clearly separated from gray land.
+                Color.assign(vec4(u.otherOceanColor, 1.0));
+            }).Else(() => {
+                Color.assign(s.color);
+            });
         });
     }).Else(() => {Color.assign( vec4( u.nanColor, u.nanAlpha ) )});
     return Color
@@ -82,6 +94,13 @@ const sphereVertex = Fn(() =>{
     const newPosition = positionGeometry.toVar('newPosition');
     If( inUnitSquare( sampleCoord ), () => {
         const normal = normalize( positionGeometry );
+        If(u.reproject, () => {
+            const gUV = h.giveMaskUV(positionGeometry).toVar('gvUV');
+            If(u.is360, () => {
+                gUV.x.assign(fract(gUV.x.add(0.5)));
+            });
+            sampleCoord.xy.assign(texture(u.remapTexture, gUV).xy);
+        });
         const {localCoord, textureIdx} = h.getLocalCoord(sampleCoord.xy)
         const dispStrength = float( 0 ).toVar( 'dispStrength' );
         If( u.bivariate, () => {

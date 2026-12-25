@@ -27,6 +27,7 @@ import {
 import { detectVolumeAxisLayout } from "@/lib/axisOrientation";
 import { decodeCFTime } from "@/lib/oceanAnalytics";
 import { beautifyScientificText, computeNiceLinearTicks } from "@/lib/figureExport";
+import { applyUnitConversion, formatConvertedUnit } from "@/lib/unitConversion";
 
 const DEPTH_NAME_RE = /^(depth|dep|lev|level|z|plev|pres|pressure|altitude|alt|sigma|eta|s_rho)$/i;
 const DEPTH_UNIT_RE = /^(m|meters?|metres?|km|dbar|decibar|hpa|pa|mbar)$/i;
@@ -150,6 +151,7 @@ export const CrossSectionPanel = () => {
     transectMode,
     transectPoints,
     depthInterpMode,
+    unitConversion,
     setShowCrossSection,
     setCrossSectionAxis,
     selectCrossSectionAxis,
@@ -177,6 +179,7 @@ export const CrossSectionPanel = () => {
       transectMode: s.transectMode,
       transectPoints: s.transectPoints,
       depthInterpMode: s.depthInterpMode,
+      unitConversion: s.unitConversion,
       setShowCrossSection: s.setShowCrossSection,
       setCrossSectionAxis: s.setCrossSectionAxis,
       selectCrossSectionAxis: s.selectCrossSectionAxis,
@@ -371,13 +374,15 @@ export const CrossSectionPanel = () => {
     const sliceStride = nx * ny;
     const effNz = sliceStride > 0 ? Math.max(1, Math.min(nz, Math.floor(raw.length / sliceStride))) : 1;
     const sf = Math.pow(10, scalingFactors?.[0] ?? 0);
-    const minV = (valueScales?.minVal ?? 0) * sf;
-    const maxV = (valueScales?.maxVal ?? 1) * sf;
+    const minV = applyUnitConversion((valueScales?.minVal ?? 0) * sf, unitConversion);
+    const maxV = applyUnitConversion((valueScales?.maxVal ?? 1) * sf, unitConversion);
     const rangeV = maxV - minV || 1;
+    const conv = (v: number) => (Number.isFinite(v) ? applyUnitConversion(v, unitConversion) : NaN);
 
     if (crossSectionAxis === "transect") {
       if (!transectPath) return null;
       const values = sampleTransect3D(raw, effNz, ny, nx, xArray, rawYArray, transectPath, sf, is360Deg);
+      for (let i = 0; i < values.length; i++) values[i] = conv(values[i]);
       return { values, rows: effNz, cols: transectPath.length, minV, maxV, rangeV, path: transectPath };
     }
 
@@ -393,7 +398,7 @@ export const CrossSectionPanel = () => {
         const srcOff = zOff + rawR * nx;
         for (let c = 0; c < cols; c++) {
           const v = raw[srcOff + c];
-          values[dstOff + c] = Number.isFinite(v) ? v * sf : NaN;
+          values[dstOff + c] = Number.isFinite(v) ? conv(v * sf) : NaN;
         }
       }
       return { values, rows, cols, minV, maxV, rangeV, path: null };
@@ -409,13 +414,13 @@ export const CrossSectionPanel = () => {
         const rawC = crossSectionAxis === "x" && flipY ? (ny - 1 - c) : c;
         const idx = crossSectionAxis === "y" ? zOff + rawSliceY * nx + c : zOff + rawC * nx + sliceIndex;
         const v = raw[idx];
-        values[z * cols + c] = Number.isFinite(v) ? v * sf : NaN;
+        values[z * cols + c] = Number.isFinite(v) ? conv(v * sf) : NaN;
       }
     }
     return { values, rows, cols, minV, maxV, rangeV, path: null };
   }, [
     showCrossSection, is3D, analysisMode, analysisArray, crossSectionAxis,
-    sliceIndex, nx, ny, nz, flipY, scalingFactors, valueScales, transectPath, xArray, rawYArray, is360Deg,
+    sliceIndex, nx, ny, nz, flipY, scalingFactors, valueScales, transectPath, xArray, rawYArray, is360Deg, unitConversion,
   ]);
 
   // Logical canvas coordinates (kept crisp at DPR)
@@ -791,18 +796,19 @@ export const CrossSectionPanel = () => {
       ctx.stroke();
       ctx.fillText(tk.label, cbX + cbW + 5, ty + 3.5);
     }
-    if (units?.[0]) {
+    const dispUnitStr = formatConvertedUnit(units?.[0], unitConversion);
+    if (dispUnitStr) {
       ctx.fillStyle = cSub;
       ctx.font = "10px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(beautifyScientificText(units[0]), cbX + cbW / 2, padT - 6);
+      ctx.fillText(beautifyScientificText(dispUnitStr), cbX + cbW / 2, padT - 6);
     }
   }, [
     section, colormap, colormapName, flipColormap, nanColor, cScale, cOffset,
     smooth, showContours, contourMode, contourCount, contourRangeSrc, contourStepInput, contourValuesInput, contourShowLabels, contourDashNeg, contourColorMode,
     shouldInvertVert, effectiveDepthMode, zMetrics,
     crossSectionAxis, isHorizSlice, yAsc, yArray, fixedDimName, fixedCoordLabel, horizArray, horizName, horizUnit,
-    vertName, vertUnit, variable, units, zh, transectPoints, isDepthVol, depthInterpMode, isLightTheme,
+    vertName, vertUnit, variable, units, zh, transectPoints, isDepthVol, depthInterpMode, isLightTheme, unitConversion,
   ]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -826,9 +832,10 @@ export const CrossSectionPanel = () => {
     if (isHorizSlice) {
       const rowIdx = Math.min(section.rows - 1, Math.max(0, Math.round((yAsc ? 1 - fy : fy) * (section.rows - 1))));
       const physVal = section.values[rowIdx * section.cols + col];
+      const dispUnit = formatConvertedUnit(units?.[0], unitConversion);
       const realVal = Number.isNaN(physVal)
         ? "NaN"
-        : `${physVal.toFixed(Math.abs(physVal) >= 100 ? 2 : 3)}${units?.[0] ? ` ${units[0]}` : ""}`;
+        : `${physVal.toFixed(Math.abs(physVal) >= 100 ? 2 : 3)}${dispUnit ? ` ${dispUnit}` : ""}`;
       setHoverInfo({
         hLabel,
         vLabel: fmtCoordWithUnit(yArray?.[rowIdx], vertUnit),
@@ -846,9 +853,10 @@ export const CrossSectionPanel = () => {
     const fz = fracToZIndex(vf, zMetrics.arr, effectiveDepthMode, zMetrics.zMin, zMetrics.zMax, zMetrics.zLogMin, zMetrics.zLogMax);
     const z = Math.min(section.rows - 1, Math.max(0, Math.round(fz)));
     const physVal = section.values[z * section.cols + col];
+    const dispUnit = formatConvertedUnit(units?.[0], unitConversion);
     const realVal = Number.isNaN(physVal)
       ? "NaN"
-      : `${physVal.toFixed(Math.abs(physVal) >= 100 ? 2 : 3)}${units?.[0] ? ` ${units[0]}` : ""}`;
+      : `${physVal.toFixed(Math.abs(physVal) >= 100 ? 2 : 3)}${dispUnit ? ` ${dispUnit}` : ""}`;
     setHoverInfo({
       hLabel,
       vLabel: fmtCoordWithUnit(Number(zMetrics.arr[z]), vertUnit),

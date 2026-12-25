@@ -184,11 +184,30 @@ function createInverseUV(
     const iNormTable = new Uint16Array(width);
     const uValidTable = new Uint8Array(width);
     const xDenom = xArray.length > 1 ? xArray.length : 1;
+    const xSpan = xMax - xMin;
+    const avgXStep = xArray.length > 1 ? xSpan / (xArray.length - 1) : 0;
+    // Treat full-globe longitude grids (e.g. -180..179.5 or 0..359) as cyclically continuous
+    // so the 0.5°/1° antimeridian wrap gap never draws a vertical NaN stripe at 180°.
+    const isGlobalLon = xSpan + avgXStep >= 0.99;
+    const isXAsc = xArray.length <= 1 || normX[xArray.length - 1] >= normX[0];
+    const firstXIdx = isXAsc ? 0 : xArray.length - 1;
+    const lastXIdx = isXAsc ? xArray.length - 1 : 0;
     for (let i = 0; i < width; i++) {
-        const u = width > 1 ? i / width : 0;
-        const iIdx = findNearestIndex(normX, u);
-        iNormTable[i] = THREE.DataUtils.toHalfFloat(xArray.length > 1 ? iIdx / xDenom : 0);
-        uValidTable[i] = u >= xMin && u <= xMax ? 1 : 0;
+        const u = width > 1 ? (i + 0.5) / width : 0;
+        let iIdx = findNearestIndex(normX, u);
+        if (isGlobalLon && xArray.length > 1) {
+            if (u > xMax) {
+                const distLast = Math.abs(u - normX[lastXIdx]);
+                const distFirst = Math.abs((normX[firstXIdx] + 1) - u);
+                iIdx = distFirst < distLast ? firstXIdx : lastXIdx;
+            } else if (u < xMin) {
+                const distFirst = Math.abs(normX[firstXIdx] - u);
+                const distLast = Math.abs(u - (normX[lastXIdx] - 1));
+                iIdx = distLast < distFirst ? lastXIdx : firstXIdx;
+            }
+        }
+        iNormTable[i] = THREE.DataUtils.toHalfFloat(xArray.length > 1 ? (iIdx + 0.5) / xDenom : 0);
+        uValidTable[i] = (isGlobalLon || (u >= xMin && u <= xMax)) ? 1 : 0;
     }
     const oneHalf = THREE.DataUtils.toHalfFloat(1);
     const zeroHalf = THREE.DataUtils.toHalfFloat(0);
@@ -197,9 +216,9 @@ function createInverseUV(
 	const data = new Uint16Array(width * height * 4); // 4 for RGBA
 	let ptr = 0;
 	for (let j = 0; j < height; j++) {
-		const v = height > 1 ? j / height : 0;
+		const v = height > 1 ? (j + 0.5) / height : 0;
 		const jIdx = findNearestIndex(normY, v);
-		const jNormHalf = THREE.DataUtils.toHalfFloat(yArray.length > 1 ? jIdx / yDenom : 0);
+		const jNormHalf = THREE.DataUtils.toHalfFloat(yArray.length > 1 ? (jIdx + 0.5) / yDenom : 0);
         const vValid = v >= yMin && v <= yMax;
         if (vValid) {
             for (let i = 0; i < width; i++) {

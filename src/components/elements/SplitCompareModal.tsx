@@ -84,6 +84,12 @@ export const SplitCompareModal = () => {
   const [showDiff, setShowDiff] = useState(false);
   const [hoverFrac, setHoverFrac] = useState<{ fx: number; fy: number } | null>(null);
 
+  useEffect(() => {
+    setIdxA(0);
+    setIdxB(Math.max(0, nz - 1));
+    setHoverFrac(null);
+  }, [variable, nz]);
+
   const canvasARef = useRef<HTMLCanvasElement | null>(null);
   const canvasBRef = useRef<HTMLCanvasElement | null>(null);
   const canvasDRef = useRef<HTMLCanvasElement | null>(null);

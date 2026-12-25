@@ -148,7 +148,7 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
               </PopoverTrigger>
               <PopoverContent
                 align="center"
-                sideOffset={38}
+                sideOffset={44}
                 className="w-[264px] p-3 rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl space-y-2.5 text-[11px] z-[80]"
               >
                 <div className="flex items-center justify-between gap-2">
