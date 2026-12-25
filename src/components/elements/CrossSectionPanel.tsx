@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button-enhanced";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useGlobalStore } from "@/stores/GlobalStore";
 import { usePlotStore } from "@/stores/PlotStore";
+import { useZarrStore } from "@/stores/ZarrStore";
 import { useColormapStore } from "@/stores/ColormapStore";
 import { useAnalysisStore } from "@/stores/AnalysisStore";
 import { useAxisIndices, useGeoDimAxis, useValueScales } from "@/hooks";
@@ -130,6 +131,29 @@ function fmtCoordWithUnit(val: number | undefined, unit?: string): string {
   return `${base} ${trimmedUnit}`;
 }
 
+function alignAxisToCount(arr: ArrayLike<number> | undefined, count: number): number[] | undefined {
+  if (!arr || arr.length === 0 || count <= 0) return undefined;
+  if (arr.length === count) return Array.from(arr, Number);
+  if (count === 1) return [Number(arr[0])];
+  const out = new Array<number>(count);
+  const maxSrc = arr.length - 1;
+  for (let i = 0; i < count; i++) {
+    out[i] = Number(arr[Math.round((i / (count - 1)) * maxSrc)]);
+  }
+  return out;
+}
+
+function parseUserCoordInput(raw: string): number {
+  const s = raw.trim().replace(/[°\s]/g, "").toUpperCase().replace(/(METERS?|METRES?|DBAR|M|KM|HPA|PA)$/i, "");
+  if (!s) return NaN;
+  const negDir = s.endsWith("W") || s.endsWith("S");
+  const posDir = s.endsWith("E") || s.endsWith("N");
+  const core = (negDir || posDir) ? s.slice(0, -1) : s;
+  const num = parseFloat(core);
+  if (!Number.isFinite(num)) return NaN;
+  return negDir ? -Math.abs(num) : num;
+}
+
 function fmtGeo(lon: number, lat: number): string {
   const ns = lat >= 0 ? "N" : "S";
   const ew = lon >= 0 ? "E" : "W";
@@ -206,6 +230,7 @@ export const CrossSectionPanel = () => {
     plotOn,
     scalingFactors,
     flipY,
+    mainTextures,
   } = useGlobalStore(
     useShallow((s) => ({
       dataShape: s.dataShape,
@@ -217,8 +242,10 @@ export const CrossSectionPanel = () => {
       plotOn: s.plotOn,
       scalingFactors: s.scalingFactors,
       flipY: s.flipY,
+      mainTextures: s.mainTextures,
     }))
   );
+  const silentReFetchNonce = useZarrStore((s) => s.silentReFetchNonce);
 
   const { colormap, colormapName, flipColormap } = useColormapStore(
     useShallow((s) => ({
@@ -253,11 +280,12 @@ export const CrossSectionPanel = () => {
   const [contourMeta, setContourMeta] = useState<{
     minV: number; maxV: number; step: number; count: number; suggested: number[]; activeLevels: number[];
   }>({ minV: 0, maxV: 0, step: 0, count: 0, suggested: [], activeLevels: [] });
-  const [depthMode, setDepthMode] = useState<DepthScaleMode>("linear");
+  const [depthMode, setDepthMode] = useState<DepthScaleMode>("index");
   const [invertVert, setInvertVert] = useState<boolean | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{ hLabel: string; vLabel: string; val: string } | null>(null);
   const [editingCoord, setEditingCoord] = useState(false);
   const [coordInputVal, setCoordInputVal] = useState("");
+  const coordCommittedRef = useRef(false);
 
   // Draggable & resizable state (null pos = default bottom-right dock, clear of main plot, right toolbar & footer)
   const [panelWidth, setPanelWidth] = useState(520);
@@ -280,8 +308,18 @@ export const CrossSectionPanel = () => {
   const ny = is3D ? dataShape[1] : 1;
   const nx = is3D ? dataShape[2] : 1;
 
+  // Always align coordinate arrays to the ACTIVE dataShape [nz, ny, nx] so coarsened or cropped grids
+  // show full true lon/lat/depth coordinates and match the 3D slice frame position 1:1.
+  const alignedX = useMemo(() => alignAxisToCount(xArray, nx), [xArray, nx]);
+  const alignedY = useMemo(() => alignAxisToCount(yArray, ny), [yArray, ny]);
+  const alignedZ = useMemo(() => alignAxisToCount(zArray, nz), [zArray, nz]);
+  const alignedRawY = useMemo(
+    () => (flipY && alignedY ? [...alignedY].reverse() : alignedY),
+    [flipY, alignedY]
+  );
+
   const zMetrics = useMemo(() => {
-    const arr = zArray && zArray.length >= nz ? zArray : Array.from({ length: nz }, (_, i) => i);
+    const arr = alignedZ && alignedZ.length >= nz ? alignedZ : Array.from({ length: nz }, (_, i) => i);
     let zMin = Infinity;
     let zMax = -Infinity;
     let minPos = Infinity;
@@ -298,7 +336,7 @@ export const CrossSectionPanel = () => {
     const zLogMax = Math.log10(Math.max(zMax, logFloor * 10));
     const isNonUniform = arr.length > 2 && Math.abs(arr[arr.length - 1] - arr[0]) > 0;
     return { arr, zMin, zMax, zLogMin, zLogMax, isNonUniform };
-  }, [zArray, nz]);
+  }, [alignedZ, nz]);
 
   const effectiveDepthMode: DepthScaleMode =
     !isDepthVol
@@ -332,11 +370,12 @@ export const CrossSectionPanel = () => {
     crossSectionAxis === "y" ? dimNames[yIdx] : crossSectionAxis === "z" ? dimNames[zIdx] : dimNames[xIdx];
   const fixedDimUnit =
     crossSectionAxis === "y" ? dimUnits[yIdx] : crossSectionAxis === "z" ? dimUnits[zIdx] : dimUnits[xIdx];
+  // Matches DataCube.tsx: when flipY=true, raw row 0 is at sliceYPos=0 inside scale.y=-1 group
   const fixedCoordArr =
-    crossSectionAxis === "y" ? yArray : crossSectionAxis === "z" ? zMetrics.arr : xArray;
+    crossSectionAxis === "y" ? alignedRawY : crossSectionAxis === "z" ? zMetrics.arr : alignedX;
   const fixedCoordLabel = fmtCoordWithUnit(Number(fixedCoordArr?.[sliceIndex]), fixedDimUnit);
 
-  const horizArray = isHorizSlice || crossSectionAxis === "y" ? xArray : yArray;
+  const horizArray = isHorizSlice || crossSectionAxis === "y" ? alignedX : alignedY;
   const horizName =
     crossSectionAxis === "transect"
       ? (zh ? "大圆距离" : "Distance")
@@ -363,10 +402,7 @@ export const CrossSectionPanel = () => {
   }, [crossSectionAxis, transectPoints]);
 
   // Raw storage-order latitude array (matches GetCurrentArray() rows when flipY=true)
-  const rawYArray = useMemo(
-    () => (flipY && yArray ? [...yArray].reverse() : yArray),
-    [flipY, yArray]
-  );
+  const rawYArray = alignedRawY;
 
   // Build 2D section data (cols = horiz, rows = vert)
   const section = useMemo(() => {
@@ -383,7 +419,7 @@ export const CrossSectionPanel = () => {
 
     if (crossSectionAxis === "transect") {
       if (!transectPath) return null;
-      const values = sampleTransect3D(raw, effNz, ny, nx, xArray, rawYArray, transectPath, sf, is360Deg);
+      const values = sampleTransect3D(raw, effNz, ny, nx, alignedX ?? [], rawYArray ?? [], transectPath, sf, is360Deg);
       for (let i = 0; i < values.length; i++) values[i] = conv(values[i]);
       return { values, rows: effNz, cols: transectPath.length, minV, maxV, rangeV, path: transectPath };
     }
@@ -409,7 +445,8 @@ export const CrossSectionPanel = () => {
     const cols = crossSectionAxis === "y" ? nx : ny;
     const rows = effNz;
     const values = new Float32Array(rows * cols);
-    const rawSliceY = flipY ? (ny - 1 - sliceIndex) : sliceIndex;
+    // Match DataCube.tsx sliceYPos directly to raw storage row index
+    const rawSliceY = sliceIndex;
     for (let z = 0; z < effNz; z++) {
       const zOff = z * sliceStride;
       for (let c = 0; c < cols; c++) {
@@ -422,7 +459,7 @@ export const CrossSectionPanel = () => {
     return { values, rows, cols, minV, maxV, rangeV, path: null };
   }, [
     showCrossSection, is3D, analysisMode, analysisArray, crossSectionAxis,
-    sliceIndex, nx, ny, nz, flipY, scalingFactors, valueScales, transectPath, xArray, rawYArray, is360Deg, unitConversion,
+    sliceIndex, nx, ny, nz, flipY, scalingFactors, valueScales, transectPath, alignedX, rawYArray, is360Deg, unitConversion, mainTextures, silentReFetchNonce,
   ]);
 
   // Logical canvas coordinates (kept crisp at DPR)
@@ -740,7 +777,7 @@ export const CrossSectionPanel = () => {
           section.rows - 1,
           Math.max(0, Math.round((yAsc ? 1 - f : f) * (section.rows - 1)))
         );
-        label = fmtCleanTick(yArray?.[srcIdx], vertUnit);
+        label = fmtCleanTick(alignedY?.[srcIdx], vertUnit);
       } else {
         const vf = shouldInvertVert ? f : 1 - f;
         let zLabelVal: number;
@@ -809,7 +846,7 @@ export const CrossSectionPanel = () => {
     section, colormap, colormapName, flipColormap, nanColor, cScale, cOffset,
     smooth, showContours, contourMode, contourCount, contourRangeSrc, contourStepInput, contourValuesInput, contourShowLabels, contourDashNeg, contourColorMode,
     shouldInvertVert, effectiveDepthMode, zMetrics,
-    crossSectionAxis, isHorizSlice, yAsc, yArray, fixedDimName, fixedCoordLabel, horizArray, horizName, horizUnit,
+    crossSectionAxis, isHorizSlice, yAsc, alignedY, fixedDimName, fixedCoordLabel, horizArray, horizName, horizUnit,
     vertName, vertUnit, variable, units, zh, transectPoints, isDepthVol, depthInterpMode, isLightTheme, unitConversion,
   ]);
 
@@ -840,7 +877,7 @@ export const CrossSectionPanel = () => {
         : `${physVal.toFixed(Math.abs(physVal) >= 100 ? 2 : 3)}${dispUnit ? ` ${dispUnit}` : ""}`;
       setHoverInfo({
         hLabel,
-        vLabel: fmtCoordWithUnit(yArray?.[rowIdx], vertUnit),
+        vLabel: fmtCoordWithUnit(alignedY?.[rowIdx], vertUnit),
         val: realVal,
       });
       usePlotStore.getState().setHoverCoord({
@@ -885,15 +922,23 @@ export const CrossSectionPanel = () => {
     selectCrossSectionAxis(axis);
   };
 
-  // Snap user-typed coordinate value (lon/lat/depth) to nearest grid index
+  // Snap user-typed coordinate value (supports 120, -120, 120W, 60E, 30N, 45S, 500m) to nearest aligned grid index
   const commitCoordInput = () => {
+    if (coordCommittedRef.current) return;
+    coordCommittedRef.current = true;
     setEditingCoord(false);
-    const num = parseFloat(coordInputVal.trim());
+    const num = parseUserCoordInput(coordInputVal);
     if (!Number.isFinite(num) || !fixedCoordArr || fixedCoordArr.length < 2) return;
     let bestIdx = 0;
     let bestDist = Infinity;
     for (let i = 0; i < fixedCoordArr.length; i++) {
-      const d = Math.abs(Number(fixedCoordArr[i]) - num);
+      const v = Number(fixedCoordArr[i]);
+      let d = Math.abs(v - num);
+      // Handle 0..360 vs -180..180 longitude wrap cleanly
+      if (crossSectionAxis === "x") {
+        const wrappedD = Math.abs((((v - num + 540) % 360) + 360) % 360 - 180);
+        if (wrappedD < d) d = wrappedD;
+      }
       if (d < bestDist) {
         bestDist = d;
         bestIdx = i;
@@ -999,7 +1044,7 @@ export const CrossSectionPanel = () => {
       let lbl = "";
       if (isHorizSlice) {
         const srcIdx = Math.min(section.rows - 1, Math.max(0, Math.round((yAsc ? 1 - f : f) * (section.rows - 1))));
-        lbl = fmtCleanTick(yArray?.[srcIdx], vertUnit);
+        lbl = fmtCleanTick(alignedY?.[srcIdx], vertUnit);
       } else {
         const vf = shouldInvertVert ? f : 1 - f;
         let zv: number;
@@ -1566,27 +1611,38 @@ export const CrossSectionPanel = () => {
               <span>{fixedDimName}:</span>
               {editingCoord ? (
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="decimal"
                   autoFocus
-                  step="any"
                   value={coordInputVal}
                   onChange={(e) => setCoordInputVal(e.target.value)}
-                  onBlur={commitCoordInput}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") commitCoordInput();
-                    else if (e.key === "Escape") setEditingCoord(false);
+                  onBlur={() => {
+                    if (!coordCommittedRef.current) commitCoordInput();
                   }}
-                  className="w-[68px] h-5 px-1 rounded border border-primary/50 bg-background text-foreground font-mono text-[11px] outline-none"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      commitCoordInput();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      coordCommittedRef.current = true;
+                      setEditingCoord(false);
+                    }
+                  }}
+                  className="w-[72px] h-5 px-1.5 rounded border border-primary/60 bg-background text-foreground font-mono text-[11px] outline-none"
                 />
               ) : (
                 <button
                   type="button"
                   onClick={() => {
                     const raw = Number(fixedCoordArr?.[sliceIndex]);
+                    coordCommittedRef.current = false;
                     setCoordInputVal(Number.isFinite(raw) ? String(Number(raw.toFixed(2))) : "");
                     setEditingCoord(true);
                   }}
-                  title={zh ? "点击自定义输入数值" : "Click to type exact coordinate"}
+                  title={zh ? "点击输入数值后按回车（支持如 120、-60、120W、500m）" : "Click to type exact coordinate and press Enter"}
                   className="text-foreground font-mono px-1 py-0.5 rounded hover:bg-muted/80 hover:text-primary border border-transparent hover:border-border/60 cursor-pointer transition-colors"
                 >
                   {fixedCoordLabel}

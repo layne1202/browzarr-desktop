@@ -82,8 +82,9 @@ export function performFullReset(): void {
     sliceDragLabel: null,
     showVectorOverlay: false,
     exportBbox: null,
-    // Default borders on & trigger smooth smart-focus camera reset (preserves regional focus on non-global datasets)
-    showBorders: true,
+    // Default country borders OFF, coastlines ON & trigger smooth smart-focus camera reset
+    showBorders: false,
+    showCoastlines: true,
     resetCamera: !plot.resetCamera,
   });
 
@@ -195,7 +196,8 @@ export function prepareCleanToolMode(target: ToolModeTarget): void {
 
   if (target === "series") {
     // Reset clutter & smoothly re-center view before entering 1D series / profile picking
-    baseCleanup.showBorders = true;
+    baseCleanup.showBorders = false;
+    baseCleanup.showCoastlines = true;
     baseCleanup.centralLon = DEFAULT_CENTRAL_LON;
     baseCleanup.resetCamera = !plot.resetCamera;
     baseCleanup.transectPoints = [];

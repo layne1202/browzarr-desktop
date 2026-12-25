@@ -3,6 +3,7 @@ const { spawn } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const https = require("node:https");
+const os = require("node:os");
 const path = require("node:path");
 
 const REPO_SLUG = "layne1202/pelagic";
@@ -807,6 +808,9 @@ function buildAppMenu() {
 ipcMain.on("browzarr:get-token", (event) => {
   event.returnValue = apiToken;
 });
+ipcMain.on("browzarr:get-total-mem-gb", (event) => {
+  event.returnValue = Math.round((os.totalmem() / (1024 ** 3)) * 10) / 10;
+});
 ipcMain.on("pelagic:set-lang", (_event, lang) => {
   const next = lang === "en" ? "en" : "zh";
   if (next !== currentLang) {
@@ -844,9 +848,9 @@ ipcMain.handle("pelagic:submit-feedback", async (_event, payload) => {
     const record = {
       id: crypto.randomBytes(6).toString("hex"),
       timestamp: new Date().toISOString(),
-      type: String(payload?.type || "feedback").slice(0, 32),
+      username: String(payload?.username || "").trim().slice(0, 80),
       message: String(payload?.message || "").trim().slice(0, 4000),
-      contact: String(payload?.contact || "").trim().slice(0, 200),
+      email: String(payload?.email || payload?.contact || "").trim().slice(0, 200),
       appVersion: app.getVersion(),
       platform: process.platform,
       arch: process.arch,

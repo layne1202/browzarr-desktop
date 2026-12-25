@@ -11,9 +11,9 @@ export const FeedbackModal: React.FC = () => {
   const zh = useLanguageStore((s) => s.language === "zh");
   const open = usePlotStore((s) => s.showFeedbackModal);
   const setOpen = usePlotStore((s) => s.setShowFeedbackModal);
-  const [kind, setKind] = useState<"bug" | "feature" | "other">("bug");
+  const [username, setUsername] = useState("");
   const [message, setMessage] = useState("");
-  const [contact, setContact] = useState("");
+  const [email, setEmail] = useState("");
   const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [errMsg, setErrMsg] = useState("");
 
@@ -30,28 +30,28 @@ export const FeedbackModal: React.FC = () => {
 
   if (!open || typeof document === "undefined") return null;
 
-  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.10.2";
+  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.10.3";
   const bridge = (window as any).browzarrDesktop;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = message.trim();
-    if (!trimmed) return;
+    const trimmedUser = username.trim();
+    const trimmedMsg = message.trim();
+    if (!trimmedUser || !trimmedMsg) return;
     setStatus("saving");
     setErrMsg("");
     try {
       if (bridge?.submitFeedback) {
         const res = await bridge.submitFeedback({
-          type: kind,
-          message: trimmed,
-          contact: contact.trim(),
+          username: trimmedUser,
+          message: trimmedMsg,
+          email: email.trim(),
         });
         if (!res?.ok) throw new Error(res?.error || "Failed to save");
         setStatus("saved");
         setMessage("");
       } else {
-        // Web fallback: open pre-filled GitHub Issue
-        const url = `https://github.com/layne1202/pelagic/issues/new?title=${encodeURIComponent(`[${kind}] ${trimmed.slice(0, 60)}`)}&body=${encodeURIComponent(`${trimmed}\n\n---\nPelagic v${appVer}`)}`;
+        const url = `https://github.com/layne1202/pelagic/issues/new?title=${encodeURIComponent(`[Feedback] ${trimmedMsg.slice(0, 60)}`)}&body=${encodeURIComponent(`User: ${trimmedUser}\n${email.trim() ? `Email: ${email.trim()}\n` : ""}\n${trimmedMsg}\n\n---\nPelagic v${appVer}`)}`;
         window.open(url, "_blank", "noopener,noreferrer");
         setStatus("saved");
       }
@@ -62,9 +62,9 @@ export const FeedbackModal: React.FC = () => {
   };
 
   const ghIssueUrl = `https://github.com/layne1202/pelagic/issues/new?title=${encodeURIComponent(
-    `[${kind}] ${message.trim().slice(0, 60) || "Feedback"}`
+    `[Feedback] ${message.trim().slice(0, 60) || "Feedback"}`
   )}&body=${encodeURIComponent(
-    `${message.trim()}\n\n${contact.trim() ? `Contact: ${contact.trim()}\n` : ""}---\nPelagic v${appVer}`
+    `${username.trim() ? `User: ${username.trim()}\n` : ""}${email.trim() ? `Email: ${email.trim()}\n` : ""}\n${message.trim()}\n\n---\nPelagic v${appVer}`
   )}`;
 
   return createPortal(
@@ -95,7 +95,9 @@ export const FeedbackModal: React.FC = () => {
           <div className="py-6 text-center space-y-3">
             <CheckCircle2 className="size-9 text-emerald-400 mx-auto" />
             <p className="text-sm font-medium">
-              {zh ? "已记录您的反馈，将在每日 20:00 汇总发送。" : "Feedback saved to local queue for the daily 20:00 digest."}
+              {zh
+                ? "已记录您的反馈，将在每周六中午 12:00 汇总发送。"
+                : "Feedback saved to local queue for the weekly Saturday 12:00 digest."}
             </p>
             <div className="flex justify-center gap-2 pt-1">
               <a
@@ -114,47 +116,50 @@ export const FeedbackModal: React.FC = () => {
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3 text-xs">
-            <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted/65 p-0.5">
-              {(
-                [
-                  ["bug", zh ? "Bug 报告" : "Bug"],
-                  ["feature", zh ? "功能建议" : "Feature"],
-                  ["other", zh ? "其他" : "Other"],
-                ] as const
-              ).map(([k, lbl]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setKind(k)}
-                  className={`h-7 rounded-md font-medium cursor-pointer transition-all ${
-                    kind === k ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {lbl}
-                </button>
-              ))}
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-muted-foreground">
+                {zh ? "用户名" : "Username"} <span className="text-rose-400">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder={zh ? "请输入您的称呼或用户名" : "Your name or handle"}
+                className="w-full h-8 rounded-lg border border-input bg-background/70 px-3 text-xs outline-none focus:ring-2 focus:ring-primary/40"
+              />
             </div>
 
-            <textarea
-              required
-              rows={4}
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder={
-                zh
-                  ? "请描述遇到的问题、数据文件名或希望新增的功能…"
-                  : "Describe the issue, dataset name, or feature request…"
-              }
-              className="w-full rounded-xl border border-input bg-background/70 px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-primary/40 resize-none"
-            />
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-muted-foreground">
+                {zh ? "问题反馈" : "Feedback"} <span className="text-rose-400">*</span>
+              </label>
+              <textarea
+                required
+                rows={4}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder={
+                  zh
+                    ? "请描述遇到的问题、数据文件名或希望新增的功能…"
+                    : "Describe the issue, dataset name, or feature request…"
+                }
+                className="w-full rounded-xl border border-input bg-background/70 px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-primary/40 resize-none"
+              />
+            </div>
 
-            <input
-              type="text"
-              value={contact}
-              onChange={(e) => setContact(e.target.value)}
-              placeholder={zh ? "联系方式（选填：邮箱 / 微信号）" : "Contact email (optional)"}
-              className="w-full h-8 rounded-lg border border-input bg-background/70 px-3 text-xs outline-none focus:ring-2 focus:ring-primary/40"
-            />
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-muted-foreground">
+                {zh ? "邮箱（可选）" : "Email (optional)"}
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder={zh ? "方便我们回复您（选填）" : "name@example.com (optional)"}
+                className="w-full h-8 rounded-lg border border-input bg-background/70 px-3 text-xs outline-none focus:ring-2 focus:ring-primary/40"
+              />
+            </div>
 
             {status === "error" && (
               <p className="text-[11px] text-rose-400">{errMsg}</p>
@@ -174,7 +179,13 @@ export const FeedbackModal: React.FC = () => {
                 <Button type="button" size="sm" variant="ghost" className="cursor-pointer" onClick={() => setOpen(false)}>
                   {zh ? "取消" : "Cancel"}
                 </Button>
-                <Button type="submit" size="sm" variant="default" className="cursor-pointer" disabled={!message.trim() || status === "saving"}>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="default"
+                  className="cursor-pointer"
+                  disabled={!username.trim() || !message.trim() || status === "saving"}
+                >
                   {zh ? "提交反馈" : "Submit"}
                 </Button>
               </div>

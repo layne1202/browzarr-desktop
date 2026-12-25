@@ -273,7 +273,7 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   revTransparency: false,
   nanTransparency: 0,
   nanColor: "#d8dce2",
-  showBorders: true,
+  showBorders: false,
   showCoastlines: true,
   showLakes: false,
   showRivers: false,

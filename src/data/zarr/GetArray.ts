@@ -201,7 +201,8 @@ export async function prefetchMultiFileSlice(dimIdx: number, targetStep: number,
     const slices = dims.map((d, i): Range => (d >= 0 ? [ndSlices[d]?.[0] ?? 0, ndSlices[d]?.[1] ?? extents[i]] : [0, 1]));
     const sizes = slices.map(([lo, hi], i) => Math.floor((hi - lo) / kernels[i]));
     const estBytes = sizes.reduce((a, b) => a * b, 1) * 4;
-    if (estBytes > 48 * 1024 * 1024) return;
+    const maxPrefetchBytes = Math.min(48 * 1024 * 1024, Math.floor(useCacheStore.getState().maxSize / 6));
+    if (estBytes > maxPrefetchBytes) return;
 
     const [zChunks, yChunks, xChunks] = slices.map(([lo, hi], i): Range => [Math.floor(lo / chunkDims[i]), Math.ceil(hi / chunkDims[i])]);
     const sliceStart = slices.map(([lo], i) => lo / kernels[i]);

@@ -30,7 +30,6 @@ interface MemoryLRUOptions<T> {
 
 export class MemoryLRU<K, V> {
     private cache = new Map<K, V>();
-    private order: K[] = [];
     public totalSize = 0;
     private maxSize: number;
     private readonly sizeCalculator: SizeCalculator<V>;
@@ -42,33 +41,29 @@ export class MemoryLRU<K, V> {
     }
 
     get(key: K): V | undefined {
-        if (!this.cache.has(key)) return undefined;
-        // Move key to end (most recently used)
-        this.order = this.order.filter(k => k !== key);
-        this.order.push(key);
-        return this.cache.get(key);
+        const val = this.cache.get(key);
+        if (val === undefined && !this.cache.has(key)) return undefined;
+        // O(1) LRU bump using Map insertion order
+        this.cache.delete(key);
+        this.cache.set(key, val as V);
+        return val;
     }
 
     set(key: K, value: V): void {
         const valueSize = this.sizeCalculator(value);
 
         if (this.cache.has(key)) {
-            // Remove old size
             this.totalSize -= this.sizes.get(key) ?? 0;
+            this.cache.delete(key);
         }
 
         this.cache.set(key, value);
         this.sizes.set(key, valueSize);
         this.totalSize += valueSize;
 
-        // Move key to end (most recently used)
-        this.order = this.order.filter(k => k !== key);
-        this.order.push(key);
-
-        // Evict least recently used until under maxSize
-        while (this.totalSize > this.maxSize && this.order.length > 0) {
-            const oldestKey = this.order[0];
-            this.order.shift();
+        // Evict least recently used until under maxSize (O(1) per eviction)
+        while (this.totalSize > this.maxSize && this.cache.size > 0) {
+            const oldestKey = this.cache.keys().next().value as K;
             const oldestSize = this.sizes.get(oldestKey) ?? 0;
             this.cache.delete(oldestKey);
             this.sizes.delete(oldestKey);
@@ -82,10 +77,8 @@ export class MemoryLRU<K, V> {
         }
         this.maxSize = newSize;
 
-        // Evict least recently used until under new maxSize
-        while (this.totalSize > this.maxSize && this.order.length > 0) {
-            const oldestKey = this.order[0];
-            this.order.shift();
+        while (this.totalSize > this.maxSize && this.cache.size > 0) {
+            const oldestKey = this.cache.keys().next().value as K;
             const oldestSize = this.sizes.get(oldestKey) ?? 0;
             this.cache.delete(oldestKey);
             this.sizes.delete(oldestKey);
@@ -102,14 +95,12 @@ export class MemoryLRU<K, V> {
         this.totalSize -= this.sizes.get(key) ?? 0;
         this.cache.delete(key);
         this.sizes.delete(key);
-        this.order = this.order.filter(k => k !== key);
         return true;
     }
 
     clear(): void {
         this.cache.clear();
         this.sizes.clear();
-        this.order = [];
         this.totalSize = 0;
     }
 

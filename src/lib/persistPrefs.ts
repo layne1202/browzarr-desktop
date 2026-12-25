@@ -74,7 +74,7 @@ function writePrefs() {
   const payload: PersistedPrefs = {
     centralLonVer: 4,
     seamSmoothVer: 2,
-    bordersDefaultOnVer: 1,
+    bordersDefaultOnVer: 2,
     plot: {
       plotType: p.plotType,
       useOrtho: p.useOrtho,
@@ -152,11 +152,15 @@ export function initPersistedPrefs() {
           ...(typeof saved.plot.nanTransparency === "number" ? { nanTransparency: saved.plot.nanTransparency } : {}),
           ...(typeof saved.plot.showBorders === "boolean"
             ? {
-                // One-time migration: default borders ON for clear geographic orientation
-                showBorders: saved.bordersDefaultOnVer !== 1 ? true : saved.plot.showBorders,
+                // One-time migration: default country borders OFF (coastlines ON) for clean visual hierarchy
+                showBorders: saved.bordersDefaultOnVer !== 2 ? false : saved.plot.showBorders,
               }
-            : { showBorders: true }),
-          ...(typeof saved.plot.showCoastlines === "boolean" ? { showCoastlines: saved.plot.showCoastlines } : { showCoastlines: true }),
+            : { showBorders: false }),
+          ...(typeof saved.plot.showCoastlines === "boolean"
+            ? {
+                showCoastlines: saved.bordersDefaultOnVer !== 2 ? true : saved.plot.showCoastlines,
+              }
+            : { showCoastlines: true }),
           ...(typeof saved.plot.showLakes === "boolean" ? { showLakes: saved.plot.showLakes } : { showLakes: false }),
           ...(typeof saved.plot.showRivers === "boolean" ? { showRivers: saved.plot.showRivers } : { showRivers: false }),
           ...(typeof saved.plot.borderColor === "string" ? { borderColor: saved.plot.borderColor } : {}),

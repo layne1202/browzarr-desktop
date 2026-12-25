@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const apiToken = ipcRenderer.sendSync("browzarr:get-token");
+const totalMemGB = ipcRenderer.sendSync("browzarr:get-total-mem-gb") || 0;
 
 // Buffer early IPC open events arriving before React mounts StoreInitializer
 const pending = {
@@ -30,6 +31,7 @@ ipcRenderer.on("browzarr:open-project", (_event, content, filePath) => {
 contextBridge.exposeInMainWorld("browzarrDesktop", {
   isDesktop: true,
   platform: process.platform,
+  totalMemGB,
   apiToken,
   openFileDialog: () => ipcRenderer.invoke("browzarr:open-dialog"),
   openMultiFileDialog: () => ipcRenderer.invoke("browzarr:open-multi-dialog"),
