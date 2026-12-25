@@ -175,18 +175,41 @@ function resolveResource(relPath, devFallback) {
   return devFallback;
 }
 
+function writeLog(level, msg) {
+  try {
+    const logDir = path.join(app.getPath("userData"), "logs");
+    fs.mkdirSync(logDir, { recursive: true });
+    const logPath = path.join(logDir, "pelagic.log");
+    if (fs.existsSync(logPath) && fs.statSync(logPath).size > 2 * 1024 * 1024) {
+      const oldPath = path.join(logDir, "pelagic.old.log");
+      try { fs.rmSync(oldPath, { force: true }); } catch {}
+      fs.renameSync(logPath, oldPath);
+    }
+    fs.appendFileSync(logPath, `[${new Date().toISOString()}] [${level}] ${msg}\n`, "utf8");
+  } catch {
+    // ignore logging failure
+  }
+}
+
 function getBackendPaths() {
   const outDir = resolveResource("out", path.resolve(__dirname, "..", "out"));
   const binName = process.platform === "win32" ? "nc_server.exe" : "nc_server";
-  const bundledBin = resolveResource(
+  // Prefer --onedir layout (instant cold start, zero temp extraction) over legacy --onefile
+  const onedirBin = resolveResource(
+    path.join("backend", "bin", "nc_server", binName),
+    path.resolve(__dirname, "backend", "bin", "nc_server", binName)
+  );
+  const onefileBin = resolveResource(
     path.join("backend", "bin", binName),
     path.resolve(__dirname, "backend", "bin", binName)
   );
+  const isOnedir = fs.existsSync(onedirBin);
+  const bundledBin = isOnedir ? onedirBin : onefileBin;
   const serverPy = resolveResource(
     path.join("backend", "nc_server.py"),
     path.resolve(__dirname, "backend", "nc_server.py")
   );
-  return { outDir, bundledBin, serverPy };
+  return { outDir, bundledBin, serverPy, isOnedir };
 }
 
 function extractFileArg(argv) {
@@ -273,9 +296,11 @@ function cleanupStaleBackendTemps(baseDir) {
 
 function startBackend() {
   return new Promise((resolvePromise, rejectPromise) => {
-    const { outDir, bundledBin, serverPy } = getBackendPaths();
+    const { outDir, bundledBin, serverPy, isOnedir } = getBackendPaths();
     if (!fs.existsSync(outDir)) {
-      rejectPromise(new Error(`Pelagic frontend bundle not found: ${outDir}`));
+      const msg = `Pelagic frontend bundle not found: ${outDir}`;
+      writeLog("ERROR", msg);
+      rejectPromise(new Error(msg));
       return;
     }
 
@@ -290,23 +315,26 @@ function startBackend() {
       cmd = resolvePython();
       args = [serverPy, "--out-dir", outDir, "--port", "0", "--token", apiToken];
     } else {
-      rejectPromise(new Error(`Native NetCDF backend not found (checked ${bundledBin} and ${serverPy})`));
+      const msg = `Native NetCDF backend not found (checked ${bundledBin} and ${serverPy})`;
+      writeLog("ERROR", msg);
+      rejectPromise(new Error(msg));
       return;
     }
 
-    const tempBase = getBackendTempBase();
-    cleanupStaleBackendTemps(tempBase);
-    backendTempDir = path.join(tempBase, `p_${process.pid}`);
-    try {
-      fs.mkdirSync(backendTempDir, { recursive: true });
-    } catch {}
-
     const childEnv = { ...process.env };
-    if (process.platform === "win32" && backendTempDir) {
+    // Only allocate _pyi_tmp extraction dir for legacy --onefile binaries
+    if (!isOnedir && fs.existsSync(bundledBin) && process.platform === "win32") {
+      const tempBase = getBackendTempBase();
+      cleanupStaleBackendTemps(tempBase);
+      backendTempDir = path.join(tempBase, `p_${process.pid}`);
+      try {
+        fs.mkdirSync(backendTempDir, { recursive: true });
+      } catch {}
       childEnv.TEMP = backendTempDir;
       childEnv.TMP = backendTempDir;
     }
 
+    writeLog("INFO", `Starting backend (${isOnedir ? "onedir" : "legacy"}): ${cmd}`);
     const proc = spawn(cmd, args, {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,

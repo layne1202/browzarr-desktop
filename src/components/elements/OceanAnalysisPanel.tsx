@@ -440,9 +440,14 @@ export const OceanAnalysisPanel = () => {
     zArray.length > 1
   );
 
-  // Locate time dimension metadata for exact dropdown labels in Point Profile mode
+  // Locate genuine time dimension metadata (strict match so pure depth-only files never show a fake time slider)
   const timeDimInfo = useMemo(() => {
-    const tIdx = dimNames.findIndex((n, i) => detectVolumeAxisLayout(n, dimUnits[i]) === "time");
+    const strictTimeRe = /^(time|t|date|datetime|year|month|day|hour|mon|times)$/i;
+    const tIdx = dimNames.findIndex((n, i) => {
+      const name = (n ?? "").trim();
+      const unit = (dimUnits[i] ?? "").trim().toLowerCase();
+      return strictTimeRe.test(name) || unit.includes("since");
+    });
     if (tIdx < 0) return null;
     const arr = allDimArrays[tIdx] ?? [];
     const unit = dimUnits[tIdx] ?? "";

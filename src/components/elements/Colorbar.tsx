@@ -114,7 +114,7 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
           className="colorbar-title flex items-center gap-1"
           style={{
             position: "absolute",
-            top: "-30px",
+            top: "-28px",
             left: "50%",
             transform: "translateX(-50%)",
             whiteSpace: "nowrap",

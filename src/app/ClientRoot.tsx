@@ -6,6 +6,7 @@ import MobileUIHider from "@/components/layout/MobileUIHider";
 import ThemeSwitch from "@/components/widgets/ThemeSwitch";
 import LanguageSwitch from "@/components/widgets/LanguageSwitch";
 import { StoreInitializer } from "@/components/layout/StoreInitializer";
+import { ErrorBoundary } from "@/components/elements/ErrorBoundary";
 
 export default function ClientRoot({
 	children,
@@ -27,7 +28,9 @@ export default function ClientRoot({
 				<span className="h-3.5 w-px bg-border/60 mx-0.5" aria-hidden="true" />
 				<ThemeSwitch />
 			</div>
-			<main className="min-h-screen">{children}</main>
+			<ErrorBoundary>
+				<main className="min-h-screen">{children}</main>
+			</ErrorBoundary>
 			<Footer />
 		</ThemeProvider>
 	);

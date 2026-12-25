@@ -239,7 +239,14 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     let elapsed = 0;
     let lastTime = 0;
     let warmupFrames = 2;
+    const controls = orbitRef.current;
+    const prevDamping = controls?.enableDamping ?? true;
+    if (controls) controls.enableDamping = false;
     onFrame(0);
+
+    const restoreDamping = () => {
+      if (orbitRef.current) orbitRef.current.enableDamping = prevDamping;
+    };
 
     const step = (time: number) => {
       if (warmupFrames > 0) {
@@ -251,14 +258,15 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       }
       const dt = lastTime > 0 ? Math.max(0, time - lastTime) : 16.67;
       lastTime = time;
-      // Never let a single shader-compile stall skip more than ~100ms of motion
-      elapsed = Math.min(duration, elapsed + Math.min(dt, 100));
+      // Tighter 50ms frame clamp yields silkier motion across shader-compile hitches
+      elapsed = Math.min(duration, elapsed + Math.min(dt, 50));
       const rawT = duration > 0 ? elapsed / duration : 1;
       onFrame(rawT);
       if (rawT < 1) {
         animCancelRef.current = requestAnimationFrame(step);
       } else {
         animCancelRef.current = null;
+        restoreDamping();
       }
     };
     animCancelRef.current = requestAnimationFrame(step);
@@ -305,6 +313,7 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
         cancelAnimationFrame(animCancelRef.current);
         animCancelRef.current = null;
       }
+      controls.enableDamping = true;
     };
     controls.addEventListener('start', onStart);
     return () => { controls.removeEventListener('start', onStart); };
@@ -456,6 +465,7 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
         cancelAnimationFrame(animCancelRef.current);
         animCancelRef.current = null;
       }
+      if (orbitRef.current) orbitRef.current.enableDamping = true;
     };
   }, []);
 

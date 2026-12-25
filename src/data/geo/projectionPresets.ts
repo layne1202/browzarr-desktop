@@ -348,7 +348,7 @@ export function computeSphereFocus(params: {
   const tanHalfFov = Math.tan((fovDeg * 0.5 * Math.PI) / 180);
   const sinTheta = Math.sin(Math.max(0.08, maxAngle));
   const rawDist = 1.0 + sinTheta / (0.60 * tanHalfFov);
-  const perspDist = Math.max(1.52, Math.min(fullGlobeDist, rawDist));
+  const perspDist = Math.max(1.68, Math.min(fullGlobeDist, rawDist));
   const orthoZoomMult = Math.max(1.0, Math.min(2.6, 0.86 / Math.max(0.28, sinTheta)));
 
   return {
