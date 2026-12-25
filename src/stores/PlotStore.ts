@@ -69,7 +69,7 @@ type PlotState ={
   temporalMode: 'raw' | 'climatology' | 'anomaly' | 'annual' | 'djf' | 'mam' | 'jja' | 'son' | 'trend';
   temporalSigMask: Uint8Array | null;
   origFieldMeta: { minVal: number; maxVal: number; scaling: number; colormapName: string; flipColormap: boolean } | null;
-  // Display-layer unit conversion, active file paths, crosshair sync, command palette, Panoply tools, vectors
+  // Display-layer unit conversion, active file paths, crosshair sync, command palette, analysis tools, vectors
   unitConversion: UnitConversion;
   activeFilePaths: string[];
   hoverCoord: { fracX?: number; fracY?: number; fracZ?: number; axis?: 'x' | 'y' | 'z'; label?: string } | null;

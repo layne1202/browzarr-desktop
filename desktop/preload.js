@@ -63,6 +63,12 @@ contextBridge.exposeInMainWorld("browzarrDesktop", {
     ipcRenderer.on("browzarr:trigger-save-project", handler);
     return () => ipcRenderer.removeListener("browzarr:trigger-save-project", handler);
   },
+  onMenuAction: (callback) => {
+    if (typeof callback !== "function") return () => {};
+    const handler = (_event, action) => callback(action);
+    ipcRenderer.on("browzarr:action", handler);
+    return () => ipcRenderer.removeListener("browzarr:action", handler);
+  },
   getPathForFile: (file) => {
     try {
       return webUtils.getPathForFile(file);

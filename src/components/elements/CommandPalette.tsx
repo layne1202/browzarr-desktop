@@ -69,10 +69,10 @@ export const CommandPalette = () => {
       { id: "basin-ind", keywords: "ind indian 印度洋", labelZh: "定位印度洋视角", labelEn: "Focus Indian Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { ps().setCentralLon(75); ps().setCameraPreset(lonToSphereDir(75)); ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); } },
       { id: "basin-so", keywords: "so southern 南大洋", labelZh: "定位南大洋视角", labelEn: "Focus Southern Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { ps().setCameraPreset([0, -1, 0.2], [0, 0, 1]); ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); } },
 
-      // Tools & Panoply killers
+      // Analysis & view tools
       { id: "tool-xsec", keywords: "section slice 截面 剖面", labelZh: "打开/关闭 2D/3D 截面图", labelEn: "Toggle Cross-Section Panel", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowCrossSection(!ps().showCrossSection) },
       { id: "tool-ts", keywords: "ts t-s diagram mld 温盐 混合层", labelZh: "打开温盐图（T-S Diagram）与混合层分析", labelEn: "Open T-S Diagram & MLD Analysis", categoryZh: "工具", categoryEn: "Tools", run: () => { ps().setShowOceanPanel(true); ps().setOceanPanelTab("ts"); } },
-      { id: "tool-grid", keywords: "grid table array panoply 表格 矩阵 数值", labelZh: "打开原始数据表格视图（Array Grid）", labelEn: "Open Array Grid View", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowArrayGrid(true) },
+      { id: "tool-grid", keywords: "grid table array 表格 矩阵 数值", labelZh: "原始数组表格", labelEn: "Array Grid", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowArrayGrid(true) },
       { id: "tool-split", keywords: "split compare side 分屏 并排 对比", labelZh: "打开分屏并排对比视图", labelEn: "Open Split-View Comparison", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowSplitCompare(true) },
       { id: "tool-diff", keywords: "diff compare 差值 双文件", labelZh: "打开双文件差值对比", labelEn: "Open Dual-File Diff", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowDiffModal(true) },
       { id: "tool-py", keywords: "python xarray cartopy script 脚本 导出", labelZh: "导出可复现 Python 绘图脚本", labelEn: "Export Reproducible Python Script", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowPythonExportModal(true) },

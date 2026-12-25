@@ -148,12 +148,12 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
               </PopoverTrigger>
               <PopoverContent
                 align="center"
-                sideOffset={8}
-                className="w-[276px] p-3 rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl space-y-2.5 text-[11px] z-[80]"
+                sideOffset={38}
+                className="w-[264px] p-3 rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl space-y-2.5 text-[11px] z-[80]"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-xs">
-                    {zh ? "显示单位换算" : "Display Unit Conversion"}
+                    {zh ? "单位换算" : "Unit Conversion"}
                   </span>
                   {unitConversion.id !== "none" && (
                     <button
@@ -170,41 +170,8 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
                 </div>
 
                 <div className="text-[10.5px] text-muted-foreground">
-                  {zh
-                    ? `原始单位：${rawUnits || "无"}（仅改显示，不修改原 .nc 文件）`
-                    : `Source unit: ${rawUnits || "none"} (display only)`}
+                  {zh ? `原始单位：${rawUnits || "无"}` : `Source: ${rawUnits || "none"}`}
                 </div>
-
-                {suggestedUnits.length > 0 && (
-                  <div className="space-y-1">
-                    <div className="text-[10px] text-muted-foreground">
-                      {zh ? "常用换算" : "Quick conversions"}
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {suggestedUnits.map((u) => (
-                        <button
-                          key={u.id}
-                          type="button"
-                          onClick={() => {
-                            setUnitConversion(
-                              u.densityRef
-                                ? withSeawaterDensity(u, Number(density) || 1025)
-                                : u
-                            );
-                            if (!u.densityRef) setUnitOpen(false);
-                          }}
-                          className={`px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
-                            unitConversion.id === u.id
-                              ? "bg-primary text-primary-foreground border-primary"
-                              : "border-border bg-muted/45 hover:bg-accent"
-                          }`}
-                        >
-                          {u.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
 
                 <select
                   value={unitConversion.id}
@@ -212,6 +179,7 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
                     const id = e.target.value;
                     if (id === "none") {
                       setUnitConversion(IDENTITY_CONVERSION);
+                      setUnitOpen(false);
                       return;
                     }
                     if (id === "custom") {
@@ -224,13 +192,14 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
                       );
                       return;
                     }
-                    const p = UNIT_PRESETS.find((x) => x.id === id);
+                    const p = suggestedUnits.find((x) => x.id === id) ?? UNIT_PRESETS.find((x) => x.id === id);
                     if (p) {
                       setUnitConversion(
                         p.densityRef
                           ? withSeawaterDensity(p, Number(density) || 1025)
                           : p
                       );
+                      if (!p.densityRef) setUnitOpen(false);
                     }
                   }}
                   className="w-full h-7 rounded-md border border-input bg-background px-1.5 text-[11px]"
@@ -240,13 +209,13 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
                       ? `原始单位${rawUnits ? ` (${rawUnits})` : ""}`
                       : `Original${rawUnits ? ` (${rawUnits})` : ""}`}
                   </option>
-                  {UNIT_PRESETS.map((p) => (
+                  {suggestedUnits.map((p) => (
                     <option key={p.id} value={p.id}>
                       {zh ? p.labelZh : p.label}
                     </option>
                   ))}
                   <option value="custom">
-                    {zh ? "自定义线性换算 (a·x + b)" : "Custom (a·x + b)"}
+                    {zh ? "自定义 (a·x + b)" : "Custom (a·x + b)"}
                   </option>
                 </select>
 

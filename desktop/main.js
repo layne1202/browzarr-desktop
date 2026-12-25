@@ -2,7 +2,129 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron")
 const { spawn } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const https = require("node:https");
 const path = require("node:path");
+
+const REPO_SLUG = "layne1202/browzarr-desktop";
+
+function parseSemver(v) {
+  const m = String(v || "").replace(/^v/i, "").match(/^(\d+)\.(\d+)\.(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+}
+
+function isNewerVersion(latest, current) {
+  const a = parseSemver(latest);
+  const b = parseSemver(current);
+  for (let i = 0; i < 3; i++) {
+    if (a[i] > b[i]) return true;
+    if (a[i] < b[i]) return false;
+  }
+  return false;
+}
+
+function fetchJson(url, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      url,
+      {
+        headers: {
+          "User-Agent": `Browzarr-Desktop/${app.getVersion()}`,
+          Accept: "application/vnd.github+json",
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        let data = "";
+        res.on("data", (c) => { data += c.toString("utf8"); });
+        res.on("end", () => {
+          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+            try { resolve(JSON.parse(data)); } catch (e) { reject(e); }
+          } else {
+            const err = new Error(`HTTP ${res.statusCode}`);
+            err.statusCode = res.statusCode;
+            reject(err);
+          }
+        });
+      }
+    );
+    req.on("timeout", () => req.destroy(new Error("请求超时")));
+    req.on("error", reject);
+  });
+}
+
+async function checkForUpdates(parentWin) {
+  const currentVer = app.getVersion();
+  const win = parentWin || BrowserWindow.getFocusedWindow() || windows.values().next().value;
+  try {
+    let latestTag = null;
+    let htmlUrl = `https://github.com/${REPO_SLUG}/releases`;
+    let notes = "";
+
+    try {
+      const rel = await fetchJson(`https://api.github.com/repos/${REPO_SLUG}/releases/latest`);
+      if (rel?.tag_name) {
+        latestTag = String(rel.tag_name).replace(/^v/i, "");
+        htmlUrl = rel.html_url || htmlUrl;
+        notes = rel.body ? String(rel.body).slice(0, 320) : "";
+      }
+    } catch (e) {
+      // Fallback to tags endpoint when no formal Release is published yet
+      if (e?.statusCode === 404) {
+        const tags = await fetchJson(`https://api.github.com/repos/${REPO_SLUG}/tags?per_page=10`);
+        if (Array.isArray(tags) && tags.length > 0 && tags[0]?.name) {
+          latestTag = String(tags[0].name).replace(/^v/i, "");
+          htmlUrl = `https://github.com/${REPO_SLUG}`;
+        }
+      } else {
+        throw e;
+      }
+    }
+
+    if (!latestTag) {
+      await dialog.showMessageBox(win, {
+        type: "info",
+        title: "检查更新",
+        message: `当前版本 v${currentVer} 已是最新`,
+        detail: "暂未发现更高版本的正式发布。",
+        buttons: ["确定"],
+      });
+      return;
+    }
+
+    if (isNewerVersion(latestTag, currentVer)) {
+      const resp = await dialog.showMessageBox(win, {
+        type: "info",
+        title: "发现新版本",
+        message: `发现新版本 v${latestTag}（当前 v${currentVer}）`,
+        detail: notes || "点击「前往下载」打开 GitHub 发布页面。",
+        buttons: ["前往下载", "稍后"],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (resp.response === 0) shell.openExternal(htmlUrl);
+    } else {
+      await dialog.showMessageBox(win, {
+        type: "info",
+        title: "检查更新",
+        message: `当前已是最新版本 (v${currentVer})`,
+        buttons: ["确定"],
+      });
+    }
+  } catch (err) {
+    await dialog.showMessageBox(win, {
+      type: "warning",
+      title: "检查更新失败",
+      message: "暂时无法连接到 GitHub 更新服务器",
+      detail: err instanceof Error ? err.message : String(err),
+      buttons: ["确定"],
+    });
+  }
+}
+
+function sendAction(action) {
+  const win = BrowserWindow.getFocusedWindow() || windows.values().next().value;
+  win?.webContents.send("browzarr:action", action);
+}
 
 const PYTHON_CANDIDATES = [
   process.env.BROWZARR_PYTHON,
@@ -391,6 +513,10 @@ function buildAppMenu() {
     {
       label: "视图(&V)",
       submenu: [
+        { label: "球面地球", click: () => sendAction("view-sphere") },
+        { label: "平面地图", click: () => sendAction("view-flat") },
+        { label: "3D 体渲染", click: () => sendAction("view-volume") },
+        { type: "separator" },
         { label: "刷新", accelerator: "CmdOrCtrl+R", role: "reload" },
         { label: "强制刷新", accelerator: "CmdOrCtrl+Shift+R", role: "forceReload" },
         { label: "开发者工具", accelerator: process.platform === "darwin" ? "Alt+Cmd+I" : "F12", role: "toggleDevTools" },
@@ -403,34 +529,39 @@ function buildAppMenu() {
       ],
     },
     {
+      label: "工具(&T)",
+      submenu: [
+        { label: "数组表格", accelerator: "CmdOrCtrl+G", click: () => sendAction("tool-grid") },
+        { label: "分屏对比", click: () => sendAction("tool-split") },
+        { label: "双文件差值", click: () => sendAction("tool-diff") },
+        { label: "矢量场叠加", click: () => sendAction("tool-vector") },
+        { label: "T-S 图", click: () => sendAction("tool-ts") },
+        { type: "separator" },
+        { label: "数据集元数据", click: () => sendAction("tool-meta") },
+        { label: "导出 Python 脚本", click: () => sendAction("tool-python") },
+        { type: "separator" },
+        { label: "命令面板", accelerator: "CmdOrCtrl+K", click: () => sendAction("tool-cmd") },
+      ],
+    },
+    {
       label: "帮助(&H)",
       submenu: [
         {
-          label: "本仓库 GitHub",
-          click: () => shell.openExternal("https://github.com/layne1202/browzarr-desktop"),
+          label: "检查更新",
+          click: () => checkForUpdates(),
         },
-        {
-          label: "原始上游仓库",
-          click: () => shell.openExternal("https://github.com/EarthyScience/Browzarr"),
-        },
-        {
-          label: "Browzarr 上游文档",
-          click: () => shell.openExternal("https://browzarr.io/docs"),
-        },
-        { type: "separator" },
         {
           label: "关于 Browzarr Desktop",
           click: () => {
             dialog.showMessageBox({
               type: "info",
               title: "关于 Browzarr Desktop",
-              message: "Browzarr Desktop v0.10.0",
+              message: `Browzarr Desktop v${app.getVersion()}`,
               detail:
-                "合著者 / 桌面版维护：layne1202\n" +
+                "合著者：layne1202\n" +
                 "仓库：https://github.com/layne1202/browzarr-desktop\n\n" +
-                "基于原始开源项目 EarthyScience/Browzarr v0.9 (Jeran Poehls, Apache-2.0) " +
-                "与原生 Python netCDF4/HDF5/cftime 独立后端引擎构建。\n" +
-                "免环境开箱即用，支持 Windows 64 位安装版与 macOS 构建。",
+                "基于 EarthyScience/Browzarr v0.9 (Jeran Poehls, Apache-2.0) " +
+                "与独立原生 netCDF4/HDF5 后端构建。",
             });
           },
         },

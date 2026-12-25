@@ -242,6 +242,26 @@ function StoreInitializerInner() {
 			const offS = bridge.onTriggerSaveProject(() => { handleSaveProject(); });
 			if (typeof offS === "function") cleanups.push(offS);
 		}
+		if (bridge?.onMenuAction) {
+			const offA = bridge.onMenuAction((action: string) => {
+				const ps = usePlotStore.getState();
+				switch (action) {
+					case "view-sphere": ps.setPlotType("sphere"); ps.setUseOrtho(false); break;
+					case "view-flat": ps.setPlotType("flat"); ps.setUseOrtho(true); break;
+					case "view-volume": ps.setPlotType("volume"); ps.setUseOrtho(false); break;
+					case "tool-grid": ps.setShowArrayGrid(true); break;
+					case "tool-split": ps.setShowSplitCompare(true); break;
+					case "tool-diff": ps.setShowDiffModal(true); break;
+					case "tool-vector": ps.setShowVectorOverlay(!ps.showVectorOverlay); break;
+					case "tool-python": ps.setShowPythonExportModal(true); break;
+					case "tool-meta": ps.setShowMetaModal(true); break;
+					case "tool-cmd": ps.setShowCommandPalette(true); break;
+					case "tool-ts": ps.setShowOceanPanel(true); ps.setOceanPanelTab("ts"); break;
+					case "tool-section": ps.setShowCrossSection(!ps.showCrossSection); break;
+				}
+			});
+			if (typeof offA === "function") cleanups.push(offA);
+		}
 		return () => { cleanups.forEach(fn => fn()); };
 	}, []);
 
