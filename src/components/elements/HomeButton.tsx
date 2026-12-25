@@ -8,7 +8,7 @@ import {
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
 
-const logoHome = "./bz_logo.svg";
+const logoHome = "./pelagic-icon.png";
 
 export default function HomeButton() {
 	return (

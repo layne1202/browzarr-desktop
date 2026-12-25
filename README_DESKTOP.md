@@ -1,36 +1,26 @@
-# Browzarr Desktop v0.10.0
+# Pelagic Desktop — Packaging & Feature Guide
 
-Desktop-ready fork of [EarthyScience/Browzarr](https://github.com/EarthyScience/Browzarr) tailored for oceanography & atmospheric science NetCDF workflows on Windows and macOS (Electron + standalone PyInstaller `netCDF4`/`cftime` backend).
+Desktop distribution of **Pelagic** (`layne1202/pelagic`), built on [EarthyScience/Browzarr](https://github.com/EarthyScience/Browzarr) (`v0.9`, Apache-2.0) and tailored for oceanography & atmospheric science NetCDF4/HDF5 and Zarr workflows on Windows and macOS.
 
-## Key Additions over Upstream Browzarr
+## Key Capabilities
 
 - **Zero-Dependency Native Desktop Shell (`desktop/`)**:
   - Electron app (`desktop/main.js`, `desktop/preload.js`) + standalone PyInstaller-bundled backend (`desktop/build_backend.py` → `nc_server.exe` / `nc_server`) so end users do **not** need Python, Anaconda, `netCDF4`, or `numpy` installed.
-  - Ephemeral dynamic ports (`--port 0`, `allow_reuse_address = False`) eliminating multi-instance `403 Forbidden` collisions.
-  - **Multi-file virtual time-series merge** (`/api/nc/open_multi`, `open_mfdataset`-style lazy stitching along time).
-  - **`cftime` CF calendars** (`standard`, `proleptic_gregorian`, `360_day`, `noleap`, `365_day`, `all_leap`).
-  - **Curvilinear / unstructured / sigma-coordinate detection** with clear UI advisories and VRAM recommended-coarsening guardrails.
-- **Display-Layer Physical Unit Conversion (`src/lib/unitConversion.ts`)**:
-  - Non-destructive `K ↔ °C`, `°C ↔ °F`, `Pa ↔ hPa ↔ dbar`, `m/s ↔ cm/s ↔ km/h`, `mol/m³ ↔ µmol/kg` (configurable seawater density `ρ`), `µmol/kg → mL/L (O₂)`, `kg m⁻² s⁻¹ → mm/day`, `PSU → g/kg`, plus custom `a·x + b`.
-- **Ocean Analytics & T-S Diagram (`OceanAnalysisPanel.tsx`, `TSDiagramView.tsx`, `src/lib/seawater.ts`)**:
-  - Fay & McKinley (2014) ocean basin masking (Pacific/Atlantic equator split), area-weighted depth profiles / time series, climatology / anomaly / seasonal means / OLS trends, QC histogram.
-  - Interactive **T-S Diagram** with UNESCO **EOS-80** $\sigma_\theta$ isopycnals, **MLD** (`ΔT=0.2°C` & `Δσθ=0.03`), thermocline depth, and trapezoidal vertical column integral `∫X dz`.
-- **Panoply-Inspired Workflows**:
-  - **Array Grid View** (`ArrayGridModal.tsx`): exact matrix table with coordinate headers, min/max/NaN highlighting, and page CSV export.
-  - **Split-View Comparison** (`SplitCompareModal.tsx`): side-by-side synchronized slices with locked/independent colorbars, crosshair sync, and `B − A` diff panel.
-  - **Region BBox Crop & Custom Gridlines**: editable `[lonMin, lonMax, latMin, latMax]` and `5°–60°` graticule spacing.
-  - **Reproducible Python Script Export** (`PythonExportModal.tsx`): generates clean `xarray + matplotlib + cartopy` scripts synced with active projection, bbox, colormap, and unit conversion.
-- **Designer Interactions**:
-  - **Command Palette (`Ctrl+K`)** (`CommandPalette.tsx`) for instant navigation (`pac`, `K->C`, `ts`, `grid`, `split`, `py`, `vec`, `iso`, `pchip`, `save`).
-  - **3-View Hover Crosshair Sync** (2D Cross-Section ↔ glowing 3D slice dot inside `DataCube`).
-  - **3D Slice Frame Direct Drag Gizmo** with live floating coordinate badge.
-  - **Semantic Colormap Advisor & CVD-Safe Badges** (`src/lib/colormapAdvisor.ts`).
-  - **Workspace Project Files (`.bzproj`)** (`src/lib/workspaceProject.ts`) & upgraded **WebGPU fallback diagnostics**.
-- **Earlier Additions**: Full Chinese/English localization (`src/lib/i18n.ts`), Pacific-centered `-150°` projection presets, GPU-only `180°` seam smoothing (default ON), 3D Surface Nets isosurface, linked orthogonal slices + `A→B` great-circle transects, adaptive contour engine, NaN-safe GPU `Linear / PCHIP` depth interpolation, dual-file diff modal, NetCDF structure inspector, and publication-grade PNG/SVG export.
+  - Ephemeral dynamic ports (`--port 0`, `allow_reuse_address = False`) eliminating multi-instance collisions.
+  - **Multi-file virtual time-series merge** (`/api/nc/open_multi`) with consistent-grid grouping, exact `cftime` date parsing, single-point lazy time series (`/api/nc/point_timeseries`), and constant-RAM streaming climatology/anomaly/seasonal/trend fields (`/api/nc/temporal_field`).
+  - **Curvilinear / unstructured / sigma-coordinate detection** with UI advisories and VRAM coarsening guardrails.
+- **Globe, Flat Maps & 3D Rendering**:
+  - Pacific-centered `160°E` default Sphere with dark-mode procedural Starfield, irregular-lat coastline alignment, GPU-only `180°` seam smoothing (default ON), aligned Point-Cloud view, and smooth camera transitions.
+  - Volume rendering with fixed scientific axis semantics & integer ticks, Surface Nets isosurface, orthogonal & `A → B` great-circle transects, adaptive contours, and NaN-safe GPU `Linear / PCHIP` depth interpolation.
+- **Ocean Analytics & T–S Diagnostics (`OceanAnalysisPanel.tsx`, `TSDiagramView.tsx`, `src/lib/seawater.ts`)**:
+  - Fay & McKinley (2014) ocean basin masking (Pacific/Atlantic equator split), area-weighted depth profiles / time series, streaming climatology / anomaly / seasonal means / OLS trends with Student-*t* `p < 0.05` masking, and QC histogram.
+  - Interactive **T–S Diagram** with UNESCO **EOS-80** σ<sub>θ</sub> isopycnals, MLD (`ΔT = 0.2 °C` & `Δσθ = 0.03`), thermocline depth, and trapezoidal vertical column integral `∫X dz`.
+- **Research Productivity**:
+  - Display-layer physical unit conversion (`src/lib/unitConversion.ts`), Array Grid table (`ArrayGridModal.tsx`), Split-View comparison (`SplitCompareModal.tsx`), Region BBox crop & custom gridlines, `Ctrl+K` Command Palette (`CommandPalette.tsx`), `.bzproj` workspace projects, reproducible Python script export (`PythonExportModal.tsx`), publication-grade PNG/SVG export, and full Chinese / English UI synchronization.
 
 ## Packaging Windows & macOS Installers
 
-### 1. Build Standalone NetCDF Backend (Zero-Python for Users)
+### 1. Build Standalone NetCDF Backend
 ```bash
 cd desktop
 python -m pip install numpy netCDF4 cftime pyinstaller
@@ -40,8 +30,8 @@ npm run build:backend   # creates desktop/backend/bin/nc_server(.exe)
 ### 2. Build Frontend Static Export
 ```bash
 cd ..
-npm install
-npm run build
+pnpm install
+pnpm build
 ```
 
 ### 3. Build Desktop Installers
@@ -51,15 +41,14 @@ npm run build
   npm install
   npm run dist:win
   ```
-  Outputs:
-  - `Browzarr-Setup-0.10.0-x64.exe` — NSIS 64-bit installer with **custom installation directory**, desktop/Start Menu shortcuts, and `.nc` / `.bzproj` file associations.
-  - Note: 32-bit Windows (`ia32`) is not supported (Electron 44+ dropped `win32-ia32`, and `netCDF4` no longer ships Python 3.12 `win32` wheels).
+  Outputs `Pelagic-Setup-<version>-x64.exe` — NSIS 64-bit installer with custom installation directory, desktop/Start Menu shortcuts, and `.nc` / `.nc3` / `.nc4` / `.netcdf` / `.bzproj` file associations.
+  - Note: 32-bit Windows (`ia32`) is not supported.
 - **macOS (`arm64` & `x64` `.dmg` / `.zip`)**:
-  - Run `npm run dist:mac` on macOS (after `npm run build:backend` on macOS), **or** copy `desktop/release-desktop.yml` to `.github/workflows/release-desktop.yml` (requires `workflow` token scope) to build Windows + macOS installers in GitHub Actions.
+  - Run `npm run dist:mac` on macOS (after `npm run build:backend` on macOS), **or** use the workflow template in `desktop/release-desktop.yml`.
 
-> **Note on Unsigned Builds**: Without a paid EV/OV code-signing certificate, Windows SmartScreen or macOS Gatekeeper may display an "unverified developer" prompt on first launch.
+> **Note on Unsigned Builds**: Without a paid code-signing certificate, Windows SmartScreen or macOS Gatekeeper may display an "unverified developer" prompt on first launch.
 
 ## License & Attribution
 
-- **Co-author / Desktop Fork Maintainer**: [`layne1202`](https://github.com/layne1202) ([`layne1202/pelagic`](https://github.com/layne1202/pelagic))
-- **Upstream Source**: Based on [EarthyScience/Browzarr](https://github.com/EarthyScience/Browzarr) (`v0.9`, commit `7b386fc`, by Jeran Poehls) under the Apache License 2.0 (see [LICENSE](./LICENSE)).
+- **Maintainer**: [`layne1202`](https://github.com/layne1202) ([`layne1202/pelagic`](https://github.com/layne1202/pelagic)) · Copyright © 2026 layne
+- **Upstream Source**: Based on [EarthyScience/Browzarr](https://github.com/EarthyScience/Browzarr) (`v0.9`, commit `7b386fc`, Apache-2.0, see [LICENSE](./LICENSE)).

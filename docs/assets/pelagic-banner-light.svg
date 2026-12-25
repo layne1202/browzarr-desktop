@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" width="640" height="160" role="img" aria-label="Pelagic">
+  <defs>
+    <linearGradient id="p-warm-l" x1="12" y1="6" x2="31" y2="23" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f7b94c"/>
+      <stop offset="100%" stop-color="#e05344"/>
+    </linearGradient>
+    <linearGradient id="p-ocean-l" x1="12" y1="38" x2="17" y2="5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#173b5e"/>
+      <stop offset="52%" stop-color="#2c7ca8"/>
+      <stop offset="100%" stop-color="#5ca9c8"/>
+    </linearGradient>
+    <linearGradient id="p-sheen-l" x1="15" y1="6" x2="29" y2="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="p-glow-l" cx="50%" cy="46%" r="42%">
+      <stop offset="0%" stop-color="#5ca9c8" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="#e05344" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <ellipse cx="320" cy="76" rx="260" ry="66" fill="url(#p-glow-l)"/>
+
+  <g transform="translate(194.2, 18) scale(2.4)">
+    <path d="M 13.6 5.8 L 21.6 5.8 C 27.6 5.8 31.8 9.6 31.8 14.9 C 31.8 20.2 27.6 24.0 21.6 24.0 L 15.8 24.0 C 14.2 24.0 13.0 22.8 13.0 21.2 C 13.0 19.6 14.2 18.4 15.8 18.4 L 21.2 18.4 C 24.1 18.4 25.9 17.0 25.9 14.9 C 25.9 12.8 24.1 11.4 21.2 11.4 L 13.6 11.4 Z" fill="url(#p-warm-l)"/>
+    <path d="M 16.5 6.8 L 21.4 6.8 C 25.4 6.8 28.5 8.8 29.8 11.9 C 28.0 9.6 25.1 8.4 21.4 8.4 L 16.5 8.4 Z" fill="url(#p-sheen-l)"/>
+    <rect x="10.0" y="5.8" width="6.4" height="30.6" rx="3.2" fill="rgba(15,23,42,0.12)" transform="translate(0.9, 0)"/>
+    <path d="M 13.1 5.8 C 14.9 5.8 16.3 7.2 16.3 9.0 L 16.3 33.4 C 16.3 35.1 14.9 36.5 13.1 36.5 C 11.3 36.5 9.9 35.1 9.9 33.4 L 9.9 9.0 C 9.9 7.2 11.3 5.8 13.1 5.8 Z" fill="url(#p-ocean-l)"/>
+    <rect x="11.0" y="8.0" width="1.4" height="22.0" rx="0.7" fill="#ffffff" opacity="0.22"/>
+    <text x="33.4" y="30.2" fill="#182230"
+      font-family="SF Pro Display, Inter, Segoe UI, Helvetica Neue, Arial, sans-serif"
+      font-weight="600" font-size="24.6" letter-spacing="-0.6">elagic</text>
+  </g>
+
+  <text x="320" y="138" text-anchor="middle" fill="#4b5e73"
+    font-family="SF Pro Text, Inter, Segoe UI, Helvetica Neue, Arial, sans-serif"
+    font-weight="400" font-size="14" letter-spacing="0.4">
+    WebGPU &amp; Native NetCDF4 / HDF5 3D Ocean &amp; Atmosphere Viewer
+  </text>
+</svg>
