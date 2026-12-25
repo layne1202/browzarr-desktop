@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo } from "react";
 import * as THREE from "three/webgpu";
+import { Fn, abs, clamp, dot, float, normalize, normalView, positionViewDirection, pow, vec3, vec4 } from "three/tsl";
 import { useTheme } from "next-themes";
 
 function mulberry32(seed: number) {
@@ -16,10 +17,11 @@ function mulberry32(seed: number) {
 }
 
 /**
- * Generates an understated, realistic equirectangular deep-space starfield texture
- * (2048x1024). Uses a single BackSide sphere draw call so it is 100% WebGPU-safe,
- * produces anti-aliased pinpoints (zero harsh square GL points), and rotates naturally
- * with the globe during the 2.6s reveal orbit.
+ * A1 · Obsidian Atmospheric Halo deep-space backdrop (2048x1024 equirectangular).
+ * Single BackSide sphere draw call (100% WebGPU-safe, zero square GL points):
+ * - Deep midnight-obsidian gradient (#04060c -> #0a1220 -> #05070e, never harsh pure black)
+ * - Whisper-soft multi-puff tilted galactic dust veil (2–5% luminance, slate-blue & subtle warm core)
+ * - Multi-depth Kelvin star hierarchy (4,200 dust + 620 medium + 64 soft-halo guide stars)
  */
 function buildStarfieldTexture(): THREE.CanvasTexture {
   const w = 2048;
@@ -29,78 +31,92 @@ function buildStarfieldTexture(): THREE.CanvasTexture {
   canvas.height = h;
   const ctx = canvas.getContext("2d")!;
 
-  // Very restrained deep-space gradient (midnight slate, never pure black harshness)
   const bg = ctx.createLinearGradient(0, 0, 0, h);
-  bg.addColorStop(0.0, "#05070d");
-  bg.addColorStop(0.5, "#080c14");
-  bg.addColorStop(1.0, "#05070d");
+  bg.addColorStop(0.0, "#04060c");
+  bg.addColorStop(0.32, "#070d18");
+  bg.addColorStop(0.5, "#0a1220");
+  bg.addColorStop(0.68, "#070d18");
+  bg.addColorStop(1.0, "#05070e");
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
   const rand = mulberry32(1602026);
 
-  // Subtle Milky Way galactic band (whisper-soft 3-6% luminance, tilted ~28°)
+  // Subtle multi-layered galactic dust veil (tilted ~26°, ultra-restrained 2–5% opacity)
   ctx.save();
   ctx.translate(w * 0.5, h * 0.5);
-  ctx.rotate(-0.46);
-  const mw = ctx.createRadialGradient(0, 0, 24, 0, 0, w * 0.58);
-  mw.addColorStop(0.0, "rgba(130, 158, 210, 0.065)");
-  mw.addColorStop(0.32, "rgba(96, 126, 182, 0.032)");
-  mw.addColorStop(0.68, "rgba(56, 78, 124, 0.012)");
-  mw.addColorStop(1.0, "rgba(0, 0, 0, 0)");
-  ctx.scale(1.0, 0.22);
-  ctx.fillStyle = mw;
-  ctx.beginPath();
-  ctx.arc(0, 0, w * 0.58, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.rotate(-0.45);
+  for (let i = 0; i < 18; i++) {
+    const ox = (rand() - 0.5) * w * 1.05;
+    const oy = (rand() - 0.5) * h * 0.14;
+    const rx = 180 + rand() * 340;
+    const isWarmCore = Math.abs(ox) < w * 0.18 && rand() > 0.45;
+    const grad = ctx.createRadialGradient(ox, oy, 8, ox, oy, rx);
+    if (isWarmCore) {
+      grad.addColorStop(0.0, "rgba(168, 152, 140, 0.032)");
+      grad.addColorStop(0.45, "rgba(104, 128, 168, 0.018)");
+      grad.addColorStop(1.0, "rgba(0, 0, 0, 0)");
+    } else {
+      grad.addColorStop(0.0, "rgba(116, 148, 198, 0.036)");
+      grad.addColorStop(0.42, "rgba(74, 102, 152, 0.018)");
+      grad.addColorStop(1.0, "rgba(0, 0, 0, 0)");
+    }
+    ctx.save();
+    ctx.scale(1.0, 0.34);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(ox, oy / 0.34, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
   ctx.restore();
 
-  // Realistic spectral star palette (subtle tints — no neon rainbows)
+  // Natural Kelvin starlight palette (no neon rainbows)
   const palette: [number, number, number][] = [
-    [232, 240, 255], // crisp blue-white
-    [255, 250, 242], // warm solar white
-    [206, 224, 255], // cool B/A star
-    [255, 232, 206], // gentle K/amber star
-    [244, 246, 255], // neutral starlight
+    [224, 236, 255], // crisp blue-white
+    [255, 248, 236], // warm solar ivory
+    [198, 219, 252], // cool B/A star
+    [255, 228, 198], // gentle amber K star
+    [240, 244, 252], // neutral starlight
   ];
 
-  // 1) Faint background dust stars (~3,200 razor-sharp pinpoints)
-  for (let i = 0; i < 3200; i++) {
+  // 1) Faint deep background dust stars (4,200 pinpoints)
+  for (let i = 0; i < 4200; i++) {
     const x = rand() * w;
-    // Concentrate slightly away from poles via acos sampling for uniform spherical density
     const y = (Math.acos(2 * rand() - 1) / Math.PI) * h;
     const [r, g, b] = palette[Math.floor(rand() * palette.length)];
-    const alpha = 0.14 + Math.pow(rand(), 2.1) * 0.34;
-    const rad = 0.38 + rand() * 0.35;
+    const alpha = 0.11 + Math.pow(rand(), 2.3) * 0.30;
+    const rad = 0.32 + rand() * 0.34;
     ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(x, y, rad, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 2) Medium crisp stars (~520 stars)
-  for (let i = 0; i < 520; i++) {
+  // 2) Medium crisp stars (620 stars)
+  for (let i = 0; i < 620; i++) {
     const x = rand() * w;
     const y = (Math.acos(2 * rand() - 1) / Math.PI) * h;
     const [r, g, b] = palette[Math.floor(rand() * palette.length)];
-    const alpha = 0.38 + Math.pow(rand(), 1.6) * 0.44;
-    const rad = 0.55 + rand() * 0.45;
+    const alpha = 0.34 + Math.pow(rand(), 1.7) * 0.44;
+    const rad = 0.52 + rand() * 0.42;
     ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(x, y, rad, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 3) Restrained bright guide stars (~48 crisp stars with tight diamond-soft halo)
-  for (let i = 0; i < 48; i++) {
+  // 3) Restrained bright guide stars (64 crisp pinpoints with tight optical falloff)
+  for (let i = 0; i < 64; i++) {
     const x = rand() * w;
     const y = (Math.acos(2 * rand() - 1) / Math.PI) * h;
     const [r, g, b] = palette[Math.floor(rand() * palette.length)];
-    const core = 0.65 + rand() * 0.45;
-    const halo = core * 2.4;
+    const core = 0.65 + rand() * 0.42;
+    const halo = core * 2.9;
     const grad = ctx.createRadialGradient(x, y, 0, x, y, halo);
     grad.addColorStop(0.0, `rgba(${r},${g},${b},0.92)`);
-    grad.addColorStop(0.3, `rgba(${r},${g},${b},0.32)`);
+    grad.addColorStop(0.28, `rgba(${r},${g},${b},0.28)`);
+    grad.addColorStop(0.65, `rgba(${r},${g},${b},0.06)`);
     grad.addColorStop(1.0, `rgba(${r},${g},${b},0)`);
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -117,7 +133,28 @@ function buildStarfieldTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Renders an understated astronomical backdrop ONLY in Sphere view and dark theme.
+ * Whisper-soft Rayleigh atmospheric Fresnel halo hugging Earth's horizon limb.
+ * Outer BackSide shell (R=1.10): intensity peaks just outside the globe limb (R=1.00)
+ * and feathers cleanly to 0 at R=1.10 — zero harsh neon ring.
+ */
+function createAtmosphereMaterial(): THREE.NodeMaterial {
+  const mat = new THREE.NodeMaterial();
+  mat.side = THREE.BackSide;
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.depthTest = true;
+  mat.blending = THREE.AdditiveBlending;
+  mat.colorNode = Fn(() => {
+    const ndv = abs(dot(normalize(normalView), normalize(positionViewDirection)));
+    const rim = pow(clamp(ndv.mul(2.35), float(0.0), float(1.0)), float(3.2));
+    const scatterColor = vec3(0.42, 0.66, 0.90);
+    return vec4(scatterColor.mul(rim).mul(0.55), rim.mul(0.52));
+  })();
+  return mat;
+}
+
+/**
+ * Renders the A1 Obsidian Atmospheric Halo backdrop ONLY in Sphere view and dark theme.
  * Non-interactive (raycast disabled) and never obscures ocean data or UI.
  */
 export const Starfield: React.FC = () => {
@@ -129,25 +166,46 @@ export const Starfield: React.FC = () => {
     return buildStarfieldTexture();
   }, []);
 
+  const atmosMat = useMemo(() => {
+    if (typeof document === "undefined") return null;
+    return createAtmosphereMaterial();
+  }, []);
+
   useEffect(() => {
     return () => {
       texture?.dispose();
     };
   }, [texture]);
 
+  useEffect(() => {
+    return () => {
+      atmosMat?.dispose();
+    };
+  }, [atmosMat]);
+
   if (!isDark || !texture) return null;
 
   return (
-    <mesh renderOrder={-100} frustumCulled={false} raycast={() => null}>
-      <sphereGeometry args={[42, 48, 32]} />
-      <meshBasicMaterial
-        map={texture}
-        side={THREE.BackSide}
-        depthWrite={false}
-        depthTest={true}
-        fog={false}
-        toneMapped={false}
-      />
-    </mesh>
+    <group>
+      {/* Deep-space starfield dome */}
+      <mesh renderOrder={-100} frustumCulled={false} raycast={() => null}>
+        <sphereGeometry args={[42, 48, 32]} />
+        <meshBasicMaterial
+          map={texture}
+          side={THREE.BackSide}
+          depthWrite={false}
+          depthTest={true}
+          fog={false}
+          toneMapped={false}
+        />
+      </mesh>
+      {/* Restrained Rayleigh atmospheric Fresnel rim halo */}
+      {atmosMat && (
+        <mesh renderOrder={-10} raycast={() => null}>
+          <sphereGeometry args={[1.10, 64, 48]} />
+          <primitive object={atmosMat} attach="material" />
+        </mesh>
+      )}
+    </group>
   );
 };
