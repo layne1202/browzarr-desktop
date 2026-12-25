@@ -17,7 +17,7 @@ import { usePlotStore } from "@/stores/PlotStore";
 import { Orthographic, Perspective } from "@/components/widgets/Icons";
 import { BsLayersHalf } from "react-icons/bs";
 import { useT } from "@/lib/i18n";
-import { performFullReset } from "@/lib/resetState";
+import { performFullReset, prepareCleanToolMode } from "@/lib/resetState";
 
 /**
  * Minimalist left floating toolbar — keeps only the 6 core plot controls on screen.
@@ -124,6 +124,7 @@ const Navbar = React.memo(function Navbar() {
 								onClick={() => {
 									const next = !showCrossSection;
 									if (next) {
+										prepareCleanToolMode("section");
 										if (plotType !== "volume") {
 											setPlotType("volume");
 											setUseOrtho(false);
@@ -150,7 +151,11 @@ const Navbar = React.memo(function Navbar() {
 								variant="ghost"
 								size="icon"
 								className="size-10 cursor-pointer"
-								onClick={() => setShowOceanPanel(!showOceanPanel)}
+								onClick={() => {
+									const next = !showOceanPanel;
+									if (next) prepareCleanToolMode("ocean");
+									setShowOceanPanel(next);
+								}}
 							>
 								<Activity
 									className="size-5"

@@ -11,6 +11,7 @@ import { QuickTip } from "@/components/widgets/QuickTip";
 import { useT } from "@/lib/i18n";
 import { useAxisIndices } from "@/hooks";
 import { getSeriesAxisCapability } from "@/lib/axisOrientation";
+import { prepareCleanToolMode } from "@/lib/resetState";
 
 const PlotLineButton = () => {
   const { t } = useT();
@@ -84,8 +85,12 @@ const PlotLineButton = () => {
           disabled={disabled}
           onClick={() => {
             if (disabled) return;
+            const next = !selectTS;
+            if (next) {
+              prepareCleanToolMode("series");
+            }
             setResetAnim(!resetAnim);
-            setSelectTS(!selectTS);
+            setSelectTS(next);
           }}
         >
           <VscGraphLine

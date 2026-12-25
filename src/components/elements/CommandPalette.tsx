@@ -8,7 +8,7 @@ import { useGlobalStore } from "@/stores/GlobalStore";
 import { useColormapStore } from "@/stores/ColormapStore";
 import { useLanguageStore } from "@/lib/i18n";
 import { IDENTITY_CONVERSION, UNIT_PRESETS } from "@/lib/unitConversion";
-import { performFullReset } from "@/lib/resetState";
+import { performFullReset, prepareCleanToolMode } from "@/lib/resetState";
 import { lonToSphereDir } from "@/data/geo/projectionPresets";
 
 interface CmdItem {
@@ -64,7 +64,7 @@ export const CommandPalette = () => {
 
       // Basins
       { id: "basin-all", keywords: "global all basin 全球", labelZh: "显示全球海域", labelEn: "Show Global Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); ps().setSelectedBasinId(0); } },
-      { id: "basin-pac", keywords: "pac pacific 太平洋", labelZh: "定位太平洋视角", labelEn: "Focus Pacific Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { ps().setCentralLon(-150); ps().setCameraPreset(lonToSphereDir(-150)); ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); } },
+      { id: "basin-pac", keywords: "pac pacific 太平洋", labelZh: "定位太平洋视角", labelEn: "Focus Pacific Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { prepareCleanToolMode("ocean"); ps().setCentralLon(160); ps().setCameraPreset(lonToSphereDir(160)); ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); } },
       { id: "basin-atl", keywords: "atl atlantic 大西洋", labelZh: "定位大西洋视角", labelEn: "Focus Atlantic Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { ps().setCentralLon(-35); ps().setCameraPreset(lonToSphereDir(-35)); ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); } },
       { id: "basin-ind", keywords: "ind indian 印度洋", labelZh: "定位印度洋视角", labelEn: "Focus Indian Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { ps().setCentralLon(75); ps().setCameraPreset(lonToSphereDir(75)); ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); } },
       { id: "basin-so", keywords: "so southern 南大洋", labelZh: "定位南大洋视角", labelEn: "Focus Southern Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { ps().setCameraPreset([0, -1, 0.2], [0, 0, 1]); ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); } },
@@ -73,6 +73,7 @@ export const CommandPalette = () => {
       { id: "tool-xsec", keywords: "section slice 截面 剖面", labelZh: "打开/关闭 2D/3D 截面图", labelEn: "Toggle Cross-Section Panel", categoryZh: "工具", categoryEn: "Tools", run: () => {
         const next = !ps().showCrossSection;
         if (next) {
+          prepareCleanToolMode("section");
           if (!useGlobalStore.getState().isFlat && ps().plotType !== "volume") {
             ps().setPlotType("volume");
             ps().setUseOrtho(false);
@@ -83,13 +84,13 @@ export const CommandPalette = () => {
           ps().closeCrossSection();
         }
       } },
-      { id: "tool-ts", keywords: "ts t-s diagram mld 温盐 混合层", labelZh: "打开温盐图（T-S Diagram）与混合层分析", labelEn: "Open T-S Diagram & MLD Analysis", categoryZh: "工具", categoryEn: "Tools", run: () => { ps().setShowOceanPanel(true); ps().setOceanPanelTab("ts"); } },
-      { id: "tool-grid", keywords: "grid table array 表格 矩阵 数值", labelZh: "原始数组表格", labelEn: "Array Grid", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowArrayGrid(true) },
-      { id: "tool-split", keywords: "split compare side 分屏 并排 对比", labelZh: "打开分屏并排对比视图", labelEn: "Open Split-View Comparison", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowSplitCompare(true) },
-      { id: "tool-diff", keywords: "diff compare 差值 双文件", labelZh: "打开双文件差值对比", labelEn: "Open Dual-File Diff", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowDiffModal(true) },
-      { id: "tool-py", keywords: "python xarray cartopy script 脚本 导出", labelZh: "导出可复现 Python 绘图脚本", labelEn: "Export Reproducible Python Script", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowPythonExportModal(true) },
-      { id: "tool-meta", keywords: "meta structure header 元数据 结构", labelZh: "查看 NetCDF 文件结构与属性", labelEn: "Inspect NetCDF Structure", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowMetaModal(true) },
-      { id: "tool-vec", keywords: "vec vector arrow stream 矢量 流线 风场 海流", labelZh: "开关矢量场/流线叠加", labelEn: "Toggle Vector / Streamline Overlay", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowVectorOverlay(!ps().showVectorOverlay) },
+      { id: "tool-ts", keywords: "ts t-s diagram mld 温盐 混合层", labelZh: "打开温盐图（T-S Diagram）与混合层分析", labelEn: "Open T-S Diagram & MLD Analysis", categoryZh: "工具", categoryEn: "Tools", run: () => { prepareCleanToolMode("ocean"); ps().setShowOceanPanel(true); ps().setOceanPanelTab("ts"); } },
+      { id: "tool-grid", keywords: "grid table array 表格 矩阵 数值", labelZh: "原始数组表格", labelEn: "Array Grid", categoryZh: "工具", categoryEn: "Tools", run: () => { prepareCleanToolMode("modal"); ps().setShowArrayGrid(true); } },
+      { id: "tool-split", keywords: "split compare side 分屏 并排 对比", labelZh: "打开分屏并排对比视图", labelEn: "Open Split-View Comparison", categoryZh: "工具", categoryEn: "Tools", run: () => { prepareCleanToolMode("modal"); ps().setShowSplitCompare(true); } },
+      { id: "tool-diff", keywords: "diff compare 差值 双文件", labelZh: "打开双文件差值对比", labelEn: "Open Dual-File Diff", categoryZh: "工具", categoryEn: "Tools", run: () => { prepareCleanToolMode("modal"); ps().setShowDiffModal(true); } },
+      { id: "tool-py", keywords: "python xarray cartopy script 脚本 导出", labelZh: "导出可复现 Python 绘图脚本", labelEn: "Export Reproducible Python Script", categoryZh: "工具", categoryEn: "Tools", run: () => { prepareCleanToolMode("modal"); ps().setShowPythonExportModal(true); } },
+      { id: "tool-meta", keywords: "meta structure header 元数据 结构", labelZh: "查看 NetCDF 文件结构与属性", labelEn: "Inspect NetCDF Structure", categoryZh: "工具", categoryEn: "Tools", run: () => { prepareCleanToolMode("modal"); ps().setShowMetaModal(true); } },
+      { id: "tool-vec", keywords: "vec vector arrow stream 矢量 流线 风场 海流", labelZh: "开关矢量场/流线叠加", labelEn: "Toggle Vector / Streamline Overlay", categoryZh: "工具", categoryEn: "Tools", run: () => { const next = !ps().showVectorOverlay; if (next) prepareCleanToolMode("vector"); ps().setShowVectorOverlay(next); } },
       { id: "tool-iso", keywords: "iso isosurface 等值面 3d", labelZh: "开关 3D 等值面", labelEn: "Toggle 3D Isosurface", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowIsoSurface(!ps().showIsoSurface) },
       { id: "tool-saveproj", keywords: "save project bzproj 保存 工程", labelZh: "保存工作区工程 (.bzproj)", labelEn: "Save Workspace Project (.bzproj)", categoryZh: "工程", categoryEn: "Project", run: () => window.dispatchEvent(new CustomEvent("browzarr:save-project")) },
 

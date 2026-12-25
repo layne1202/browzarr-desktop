@@ -8,6 +8,7 @@ import { loadNetCDF, NETCDF_EXT_REGEX } from "@/data/loaders/loadNetCDF";
 import { loadNativeNetCDF, loadMultiNativeNetCDF, isNativeBackendAvailable } from "@/data/loaders/loadNativeNetCDF";
 import { downloadWorkspaceProject, parseWorkspaceProject, serializeWorkspaceProject } from "@/lib/workspaceProject";
 import { initPersistedPrefs } from "@/lib/persistPrefs";
+import { prepareCleanToolMode } from "@/lib/resetState";
 import { isRemoteStore, toHttps } from "@/data/geo/isRemoteStore";
 import { GetStore } from "@/data/zarr/ZarrLoaderLRU";
 import { useImageExportStore } from "@/stores/ImageExportStore";
@@ -249,17 +250,18 @@ function StoreInitializerInner() {
 					case "view-sphere": ps.setPlotType("sphere"); ps.setUseOrtho(false); break;
 					case "view-flat": ps.setPlotType("flat"); ps.setUseOrtho(true); break;
 					case "view-volume": ps.setPlotType("volume"); ps.setUseOrtho(false); break;
-					case "tool-grid": ps.setShowArrayGrid(true); break;
-					case "tool-split": ps.setShowSplitCompare(true); break;
-					case "tool-diff": ps.setShowDiffModal(true); break;
-					case "tool-vector": ps.setShowVectorOverlay(!ps.showVectorOverlay); break;
-					case "tool-python": ps.setShowPythonExportModal(true); break;
-					case "tool-meta": ps.setShowMetaModal(true); break;
+					case "tool-grid": prepareCleanToolMode("modal"); ps.setShowArrayGrid(true); break;
+					case "tool-split": prepareCleanToolMode("modal"); ps.setShowSplitCompare(true); break;
+					case "tool-diff": prepareCleanToolMode("modal"); ps.setShowDiffModal(true); break;
+					case "tool-vector": { const next = !ps.showVectorOverlay; if (next) prepareCleanToolMode("vector"); ps.setShowVectorOverlay(next); break; }
+					case "tool-python": prepareCleanToolMode("modal"); ps.setShowPythonExportModal(true); break;
+					case "tool-meta": prepareCleanToolMode("modal"); ps.setShowMetaModal(true); break;
 					case "tool-cmd": ps.setShowCommandPalette(true); break;
-					case "tool-ts": ps.setShowOceanPanel(true); ps.setOceanPanelTab("ts"); break;
+					case "tool-ts": prepareCleanToolMode("ocean"); ps.setShowOceanPanel(true); ps.setOceanPanelTab("ts"); break;
 					case "tool-section": {
 						const next = !ps.showCrossSection;
 						if (next) {
+							prepareCleanToolMode("section");
 							if (!useGlobalStore.getState().isFlat && ps.plotType !== "volume") {
 								ps.setPlotType("volume");
 								ps.setUseOrtho(false);

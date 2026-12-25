@@ -153,3 +153,62 @@ export function performFullReset(): void {
     // Ignore outside R3F context
   }
 }
+
+export type ToolModeTarget = "series" | "section" | "ocean" | "vector" | "modal";
+
+/**
+ * Cleanly dismisses competing panels, slice planes, picking modes, and modals
+ * before activating a tool so the canvas stays uncluttered and single-focus.
+ */
+export function prepareCleanToolMode(target: ToolModeTarget): void {
+  const plot = usePlotStore.getState();
+
+  const baseCleanup: Record<string, any> = {
+    showCommandPalette: false,
+    showArrayGrid: false,
+    showSplitCompare: false,
+    showPythonExportModal: false,
+    showMetaModal: false,
+    showDiffModal: false,
+    hoverCoord: null,
+    sliceDragLabel: null,
+    probePinned: false,
+    animate: false,
+    rotateFlat: false,
+  };
+
+  if (target !== "ocean") {
+    baseCleanup.showOceanPanel = false;
+  }
+  if (target !== "section") {
+    baseCleanup.showCrossSection = false;
+    baseCleanup.showSliceX = false;
+    baseCleanup.showSliceY = false;
+    baseCleanup.showSliceZ = false;
+    baseCleanup.transectMode = false;
+  }
+  if (target !== "series") {
+    baseCleanup.selectTS = false;
+  }
+  if (target !== "vector") {
+    baseCleanup.showVectorOverlay = false;
+  }
+
+  if (target === "series") {
+    // Reset clutter & smoothly re-center view before entering 1D series / profile picking
+    baseCleanup.showBorders = false;
+    baseCleanup.centralLon = DEFAULT_CENTRAL_LON;
+    baseCleanup.resetCamera = !plot.resetCamera;
+    baseCleanup.transectPoints = [];
+  } else if (target === "section") {
+    // Clear old picked vertical tubes so the 3D volume cross-section stays crisp
+    useGlobalStore.setState({ timeSeries: {}, dimCoords: {} });
+  }
+
+  usePlotStore.setState(baseCleanup);
+  try {
+    invalidate();
+  } catch {
+    // Ignore outside R3F context
+  }
+}
