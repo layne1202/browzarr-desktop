@@ -232,12 +232,13 @@ function DecompressArray(compressed : Uint8Array){
 
 export function GetCurrentArray(overrideStore?: string, overrideVariable?: string){
   const { variable, is4D, idx4D, initStore, strides, dataShape }= useGlobalStore.getState()
-  const { arraySize, currentChunks, ndSlices } = useZarrStore.getState()
+  const { arraySize, currentChunks, ndSlices, activeCacheKeys } = useZarrStore.getState()
   const {cache} = useCacheStore.getState();
   const store = overrideStore ? overrideStore : initStore
   const thisVar = overrideVariable?? variable
   const scalarIndices = (ndSlices && ndSlices.length > 0) ? ndSlices.filter(s => typeof s === "number").join("_") : (idx4D ?? "");
-  const cacheBase = scalarIndices !== "" ? `${store}_${thisVar}_${scalarIndices}` : `${store}_${thisVar}`;
+  const fallbackBase = scalarIndices !== "" ? `${store}_${thisVar}_${scalarIndices}` : `${store}_${thisVar}`;
+  const cacheBase = activeCacheKeys?.[`${store}::${thisVar}`] ?? fallbackBase;
   if (cache.has(cacheBase)){
       const chunk = cache.get(cacheBase)
       const compressed = chunk?.compressed

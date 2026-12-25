@@ -318,7 +318,7 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   interpPixels: false,
   smoothSeam180: true,
   smoothSeamWidthDeg: 2.0,
-  useOrtho: false,
+  useOrtho: true,
   rotateFlat: false,
   fillValue: undefined, // This is the value for masking out. 
   coarsen: false,

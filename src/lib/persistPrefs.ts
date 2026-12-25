@@ -139,9 +139,9 @@ export function initPersistedPrefs() {
     try {
       if (saved.plot && typeof saved.plot === "object") {
         usePlotStore.setState({
-          // Always open in Sphere globe view with perspective camera & smooth arrival rotation
+          // Always open in Sphere globe view with orthographic camera & smooth arrival rotation
           plotType: "sphere",
-          useOrtho: false,
+          useOrtho: true,
           ...(typeof saved.plot.nanColor === "string" ? { nanColor: saved.plot.nanColor } : {}),
           ...(typeof saved.plot.nanTransparency === "number" ? { nanTransparency: saved.plot.nanTransparency } : {}),
           ...(typeof saved.plot.showBorders === "boolean"

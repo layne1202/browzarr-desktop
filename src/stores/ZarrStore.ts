@@ -8,6 +8,9 @@ type ZarrState = {
   compress: boolean,
   currentStore: any;
   reFetch: boolean;
+  silentReFetchNonce: number;
+  isSilentFetching: boolean;
+  activeCacheKeys: Record<string, string>;
   currentChunks: {x:number[], y:number[], z:number[]};
   arraySize: number,
   useNC: boolean, // This one is more static and so toggling switch doesn't break all other logic
@@ -33,6 +36,8 @@ type ZarrState = {
   setCurrentStore: (currentStore: any) => void;
   setReFetch: (reFetch: boolean) => void;
   ReFetch: () => void;
+  triggerSilentReFetch: () => void;
+  setIsSilentFetching: (v: boolean) => void;
   setCurrentChunks: (currentChunks: {x:number[], y:number[], z:number[]}) => void;
   setArraySize: (arraySize: number) => void;
   setUseNC: (useNC: boolean) => void;
@@ -54,6 +59,9 @@ export const useZarrStore = create<ZarrState>((set, get) => ({
   compress: false,
   currentStore: Promise.resolve(undefined),
   reFetch: false,
+  silentReFetchNonce: 0,
+  isSilentFetching: false,
+  activeCacheKeys: {},
   currentChunks: {x:[], y:[], z:[]},
   arraySize: 0,
   useNC: false,
@@ -77,6 +85,8 @@ export const useZarrStore = create<ZarrState>((set, get) => ({
   setCurrentStore: (currentStore) => set({ currentStore }),
   setReFetch: (reFetch) => set({ reFetch }),
   ReFetch: () => set({ reFetch: !get().reFetch }),
+  triggerSilentReFetch: () => set((s) => ({ silentReFetchNonce: s.silentReFetchNonce + 1 })),
+  setIsSilentFetching: (isSilentFetching) => set({ isSilentFetching }),
   setCurrentChunks: (currentChunks) => set({ currentChunks }),
   setArraySize: (arraySize) => set({ arraySize }),
   setUseNC: (useNC) => set({ useNC }),

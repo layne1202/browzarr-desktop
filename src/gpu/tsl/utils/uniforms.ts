@@ -59,6 +59,7 @@ export const is360 = uniform( bool() );
 export const smoothSeam180 = uniform( bool(false) );
 export const smoothSeamHalfWidth = uniform( float(2.0 / 360.0) );
 export const flipDepthZ = uniform( bool(false) );
+export const volumeLonShift = uniform( float(0.0) );
 export const depthInterpMode = uniform( int(0) ); // 0=none, 1=linear, 2=pchip (depth axis only)
 export const cOffset = uniform( float() );
 export const cScale = uniform( float() );

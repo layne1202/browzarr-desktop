@@ -41,10 +41,10 @@ export const MinMaxSlider = React.memo(function MinMaxSlider({range, setRange, v
     let [trueMin, trueMax] = [min, 1]
     if (array){
         const size = array.length
-        const minIdx = Math.round(normalize(range[0], min, 1) as number * size)
-        const maxIdx = Math.round(normalize(range[1], min, 1) as number * size)
+        const minIdx = Math.max(0, Math.min(size - 1, Math.round(normalize(range[0], min, 1) as number * (size - 1))))
+        const maxIdx = Math.max(0, Math.min(size - 1, Math.round(normalize(range[1], min, 1) as number * (size - 1))))
         trueMin = array[minIdx]
-        trueMax = array[maxIdx-1]
+        trueMax = array[maxIdx]
     }
     else {
         trueMin = Math.round(denormalize(range[0], minVal, maxVal) as number*100)/100
@@ -255,51 +255,6 @@ const VolumeOptions = () => {
                 onChange={setVTransferRange}
             />
             <Group>
-                <FieldLabel>{zh ? '三维正交切面 / 深度剖面' : '3D Orthoslices / Sections'}</FieldLabel>
-                <SwitchField id='slice-x' label={`${zh ? '经线切面' : 'Lon slice'} (${dimNames[xIdx] ?? 'X'})`} checked={showSliceX} onChange={setShowSliceX} />
-                <Hider show={showSliceX}>
-                    <SliderField label={fmtSlice(xArray, sliceXPos, dimUnits[xIdx])} min={0} max={1} step={0.005} value={sliceXPos} onChange={setSliceXPos} />
-                </Hider>
-                <SwitchField id='slice-y' label={`${zh ? '纬线切面' : 'Lat slice'} (${dimNames[yIdx] ?? 'Y'})`} checked={showSliceY} onChange={setShowSliceY} />
-                <Hider show={showSliceY}>
-                    <SliderField label={fmtSlice(yArray, sliceYPos, dimUnits[yIdx])} min={0} max={1} step={0.005} value={sliceYPos} onChange={setSliceYPos} />
-                </Hider>
-                <SwitchField id='slice-z' label={`${zh ? '水平层切面' : 'Z slice'} (${dimNames[zIdx] ?? 'Z'})`} checked={showSliceZ} onChange={setShowSliceZ} />
-                <Hider show={showSliceZ}>
-                    <SliderField label={fmtSlice(zArray, sliceZPos, dimUnits[zIdx])} min={0} max={1} step={0.005} value={sliceZPos} onChange={setSliceZPos} />
-                </Hider>
-                <div className='flex gap-1.5 mt-1'>
-                    <Button
-                        variant='pink'
-                        size='sm'
-                        className='flex-1 cursor-pointer text-xs'
-                        onClick={() => {
-                            if (!showCrossSection) {
-                                selectCrossSectionAxis('y');
-                                setShowCrossSection(true);
-                            } else {
-                                closeCrossSection();
-                            }
-                        }}
-                    >
-                        {zh ? (showCrossSection ? '隐藏截面图' : '二维深度截面') : (showCrossSection ? 'Hide 2D Section' : '2D Section')}
-                    </Button>
-                    <Button
-                        variant='outline'
-                        size='sm'
-                        className='cursor-pointer text-xs px-2'
-                        onClick={() => {
-                            selectCrossSectionAxis('transect');
-                            setShowCrossSection(true);
-                            setTransectMode(true);
-                        }}
-                        title={zh ? '在地球或平面地图上点选 A、B 两点绘制任意大圆断面' : 'Pick A & B on map for arbitrary great-circle transect'}
-                    >
-                        {zh ? 'A→B' : 'A→B'}
-                    </Button>
-                </div>
-            </Group>
-            <Group>
                 <SwitchField
                     id='iso-surface'
                     label={zh ? '3D 等值面壳层' : '3D Isosurface'}
@@ -355,38 +310,15 @@ const VolumeOptions = () => {
                     </div>
                 </Hider>
             </Group>
-            <Group>
-                <FieldLabel>{zh ? '快捷视角' : 'Quick Views'}</FieldLabel>
-                <div className='grid grid-cols-3 gap-1'>
-                    {([
-                        [zh ? '等轴' : 'Iso', [-1, 0.72, 1], [0, 1, 0]],
-                        [zh ? '顶视' : 'Top', [0, 1, 0.001], [0, 0, -1]],
-                        [zh ? '正视' : 'Front', [0, 0, 1], [0, 1, 0]],
-                        [zh ? '侧视' : 'Side', [1, 0, 0], [0, 1, 0]],
-                        [zh ? '底视' : 'Bot', [0, -1, 0.001], [0, 0, 1]],
-                        [zh ? '背视' : 'Back', [0, 0, -1], [0, 1, 0]],
-                    ] as [string, [number, number, number], [number, number, number]][]).map(([label, dir, up]) => (
-                        <Button
-                            key={label}
-                            variant='outline'
-                            size='sm'
-                            className='h-6 text-[11px] cursor-pointer px-1'
-                            onClick={() => setCameraPreset(dir, up)}
-                        >
-                            {label}
-                        </Button>
-                    ))}
-                </div>
-                <Button
-                    variant='ghost'
-                    size='sm'
-                    className='w-full h-7 text-xs cursor-pointer gap-1 mt-1 border border-white/10'
-                    onClick={performFullReset}
-                >
-                    <RxReset className='size-3.5' />
-                    {zh ? '一键恢复默认参数' : 'Reset All Defaults'}
-                </Button>
-            </Group>
+            <Button
+                variant='ghost'
+                size='sm'
+                className='w-full h-7 text-xs cursor-pointer gap-1 mt-1 border border-border/50'
+                onClick={performFullReset}
+            >
+                <RxReset className='size-3.5' />
+                {zh ? '一键恢复默认参数' : 'Reset All Defaults'}
+            </Button>
         </>
     )
 }
@@ -543,32 +475,57 @@ const NumberField = ({label, value, onChange} : {label: string, value: number, o
 
 const SpatialExtent = () => {
     const { t } = useT();
-    const {lonExtent, latExtent, lonResolution, latResolution, originalExtent,
-        setLonExtent, setLatExtent, setLonResolution, setLatResolution} = usePlotStore(useShallow(s => s))
+    const zh = t.plot === '绘图';
+    const {lonExtent, latExtent, originalExtent, plotType,
+        setLonExtent, setLatExtent, setPlotType, setUseOrtho, setResetCamera} = usePlotStore(useShallow(s => ({
+            lonExtent: s.lonExtent, latExtent: s.latExtent, originalExtent: s.originalExtent, plotType: s.plotType,
+            setLonExtent: s.setLonExtent, setLatExtent: s.setLatExtent, setPlotType: s.setPlotType,
+            setUseOrtho: s.setUseOrtho, setResetCamera: s.setResetCamera,
+        })))
     const isOriginal = originalExtent.slice(0,2).every((val, idx) => val == lonExtent[idx]) &&
         originalExtent.slice(2).every((val, idx) => val == latExtent[idx])
     return (
-        <Section title={t.spatialExtent} className='p-1'>
+        <Section title={zh ? '地理范围（球面聚焦）' : 'Geographic Extent (Sphere Focus)'} className='p-1 space-y-2'>
+            <p className='text-[10.5px] leading-relaxed text-muted-foreground'>
+                {zh
+                    ? '设置区域经纬度边界，用于球面视图自动计算最佳聚焦中心与缩放距离；如需裁剪体渲染数据，请使用上方「坐标轴裁剪」。'
+                    : 'Defines geographic bounds for smart Sphere camera framing & zoom. To clip 3D Volume voxels, use Axis Cropping above.'}
+            </p>
             <div className='grid grid-cols-2 gap-2'>
-                <NumberField label={t.minLon} value={lonExtent[0]} onChange={v => setLonExtent([v, lonExtent[1]])} />
-                <NumberField label={t.maxLon} value={lonExtent[1]} onChange={v => setLonExtent([lonExtent[0], v])} />
-                <NumberField label={t.minLat} value={latExtent[0]} onChange={v => setLatExtent([v, latExtent[1]])} />
-                <NumberField label={t.maxLat} value={latExtent[1]} onChange={v => setLatExtent([latExtent[0], v])} />
-                <NumberField label={t.lonRes} value={lonResolution} onChange={setLonResolution} />
-                <NumberField label={t.latRes} value={latResolution} onChange={setLatResolution} />
+                <NumberField label={t.minLon} value={lonExtent[0]} onChange={v => { if (Number.isFinite(v)) setLonExtent([v, lonExtent[1]]) }} />
+                <NumberField label={t.maxLon} value={lonExtent[1]} onChange={v => { if (Number.isFinite(v)) setLonExtent([lonExtent[0], v]) }} />
+                <NumberField label={t.minLat} value={latExtent[0]} onChange={v => { if (Number.isFinite(v)) setLatExtent([v, latExtent[1]]) }} />
+                <NumberField label={t.maxLat} value={latExtent[1]} onChange={v => { if (Number.isFinite(v)) setLatExtent([latExtent[0], v]) }} />
             </div>
-            <Button
-                variant='pink'
-                size='sm'
-                className='cursor-pointer'
-                disabled={isOriginal}
-                onClick={()=>{
-                    setLonExtent([originalExtent[0], originalExtent[1]])
-                    setLatExtent([originalExtent[2], originalExtent[3]])
-                }}
-            >
-                {t.resetExtent}
-            </Button>
+            <div className='flex gap-1.5'>
+                <Button
+                    variant='default'
+                    size='sm'
+                    className='flex-1 cursor-pointer text-xs'
+                    onClick={() => {
+                        if (plotType !== 'sphere') {
+                            setPlotType('sphere');
+                            setUseOrtho(true);
+                        }
+                        setResetCamera(!usePlotStore.getState().resetCamera);
+                    }}
+                >
+                    {zh ? '聚焦此区域' : 'Focus Region'}
+                </Button>
+                <Button
+                    variant='outline'
+                    size='sm'
+                    className='cursor-pointer text-xs'
+                    disabled={isOriginal}
+                    onClick={()=>{
+                        setLonExtent([originalExtent[0], originalExtent[1]])
+                        setLatExtent([originalExtent[2], originalExtent[3]])
+                        setResetCamera(!usePlotStore.getState().resetCamera)
+                    }}
+                >
+                    {t.resetExtent}
+                </Button>
+            </div>
         </Section>
     )
 }
@@ -650,7 +607,7 @@ const GlobalOptions = () => {
                 </>
             }
             <Masker/>
-            <Reprojection />
+            {plotType === 'flat' && <Reprojection />}
             <SwitchField
                 id='show-borders'
                 label={t.showBorders}

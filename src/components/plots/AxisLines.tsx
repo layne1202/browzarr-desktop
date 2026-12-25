@@ -114,6 +114,78 @@ interface NiceTick {
   value: number;
 }
 
+/**
+ * Place nice physical depth ticks at their EXACT non-uniform layer-index positions
+ * so AxisLines ticks match DataCube voxel rows AND AxisCropper slider values 1:1.
+ */
+function buildDepthLayerTicks(
+  arr: ArrayLike<number> | undefined,
+  targetCount: number,
+  unit?: string,
+  reverse = false
+): NiceTick[] {
+  if (!arr || arr.length < 2) return [];
+  const u = (unit ?? '').toLowerCase();
+  if (u.includes('since')) return [];
+  const n = arr.length;
+  const first = Number(arr[0]);
+  const last = Number(arr[n - 1]);
+  if (!Number.isFinite(first) || !Number.isFinite(last) || first === last) return [];
+  const asc = first < last;
+  const minVal = asc ? first : last;
+  const maxVal = asc ? last : first;
+  const span = maxVal - minVal;
+  const ideal = span / Math.max(2, targetCount - 1);
+  const mag = Math.pow(10, Math.floor(Math.log10(Math.max(ideal, 1e-6))));
+  const norm = ideal / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+  const candidates: number[] = [];
+  if (minVal >= 0 && minVal < step * 0.5) candidates.push(minVal);
+  // Include informative upper-ocean 200m / 500m marks on non-uniform full-depth ocean grids
+  if (maxVal >= 2000 && minVal < 500) {
+    if (minVal < 200 && step >= 1000) candidates.push(200);
+    if (step >= 1000) candidates.push(500);
+  }
+  const start = Math.ceil(minVal / step) * step;
+  for (let val = start; val <= maxVal + step * 0.01; val += step) {
+    if (!candidates.some((c) => Math.abs(c - val) < 1e-6)) candidates.push(val);
+  }
+  candidates.sort((a, b) => a - b);
+  const out: NiceTick[] = [];
+  for (const val of candidates) {
+    // Binary search exact fractional index inside non-uniform depth array
+    let lo = 0;
+    let hi = n - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (asc ? Number(arr[mid]) < val : Number(arr[mid]) > val) lo = mid;
+      else hi = mid;
+    }
+    const v0 = Number(arr[lo]);
+    const v1 = Number(arr[hi]);
+    const d = v1 - v0;
+    const fIdx = Math.max(0, Math.min(1, (lo + (Math.abs(d) > 1e-12 ? (val - v0) / d : 0)) / Math.max(1, n - 1)));
+    out.push({
+      frac: reverse ? 1 - fIdx : fIdx,
+      value: val,
+      label: fmtAxisTick(val, unit),
+    });
+  }
+  return out;
+}
+
+function buildCenteredLonTicks(centralLon: number, targetCount: number): NiceTick[] {
+  const step = targetCount >= 7 ? 60 : 90;
+  const out: NiceTick[] = [];
+  for (let d = -180; d <= 180; d += step) {
+    if (d === 180) continue;
+    const frac = (d + 180) / 360;
+    const wrapped = (((centralLon + d + 180) % 360) + 360) % 360 - 180;
+    out.push({ frac, value: wrapped, label: formatLonLabel(wrapped) });
+  }
+  return out;
+}
+
 function buildNiceTicks(
   arr: ArrayLike<number> | undefined,
   targetCount: number,
@@ -324,13 +396,27 @@ const CubeAxis = ({flipX, flipY, flipDown}: {flipX: boolean, flipY: boolean, fli
     const hx = shape.x / 2;
     const hy = shape.z / 2;
     const hz = shape.y / 2;
-    const xNice = buildNiceTicks(dimSlices[2], xResolution, axisDimUnits[xIdx]);
-    const zNice = buildNiceTicks(dimSlices[1], yResolution, axisDimUnits[yIdx]);
-    const tNice = buildNiceTicks(dimSlices[0], zResolution, axisDimUnits[zIdx], flipDepthZ);
+    const { centralLon, is360Deg } = usePlotStore.getState();
+    const xArr = dimSlices[2];
+    const isGlobalVolLon = Boolean(xArr && xArr.length >= 2 && (is360Deg || Math.abs(Number(xArr[xArr.length - 1]) - Number(xArr[0])) >= 350));
+    const xNiceAll = isGlobalVolLon
+      ? buildCenteredLonTicks(centralLon ?? 160, xResolution)
+      : buildNiceTicks(xArr, xResolution, axisDimUnits[xIdx]);
+    const zNiceAll = buildNiceTicks(dimSlices[1], yResolution, axisDimUnits[yIdx]);
+    const tNiceAll = buildDepthLayerTicks(dimSlices[0], zResolution, axisDimUnits[zIdx], flipDepthZ);
+    const xLo = (xRange[0] + 1) / 2, xHi = (xRange[1] + 1) / 2;
+    const yLo = (yRange[0] + 1) / 2, yHi = (yRange[1] + 1) / 2;
+    const zLo = (zRange[0] + 1) / 2, zHi = (zRange[1] + 1) / 2;
+    const xNice = xNiceAll.filter((tk) => tk.frac >= xLo - 0.001 && tk.frac <= xHi + 0.001);
+    const zNice = zNiceAll.filter((tk) => tk.frac >= yLo - 0.001 && tk.frac <= yHi + 0.001);
+    const tNice = tNiceAll.filter((tk) => {
+      const idxF = flipDepthZ ? 1 - tk.frac : tk.frac;
+      return idxF >= zLo - 0.001 && idxF <= zHi + 0.001;
+    });
     const safeIdx = (len: number, frac: number) => Math.max(0, Math.min(len - 1, Math.round(frac * Math.max(len - 1, 1))));
     return (
       <group visible={!hideAxis}>
-        {/* X = Longitude (bottom-front) */}
+        {/* X = Longitude (bottom-front, centered at 160°E for global grids) */}
         <primitive object={timeLineX} />
         {(xNice.length > 0 ? xNice : Array.from({ length: xResolution }, (_, idx) => {
           const f = xResolution > 1 ? idx / (xResolution - 1) : 0;
@@ -347,14 +433,9 @@ const CubeAxis = ({flipX, flipY, flipDown}: {flipX: boolean, flipY: boolean, fli
           {axisDimNames[xIdx]}
         </CanvasText>
 
-        {/* Z = Depth (shallow top → deep bottom when flipDepthZ) or Time (early bottom → late top) */}
+        {/* Z = Depth (exact non-uniform layer index ticks: shallow top → deep bottom when flipDepthZ) */}
         <primitive object={timeLineY} />
-        {(tNice.length > 0 ? tNice : Array.from({ length: zResolution }, (_, idx) => {
-          const f = zResolution > 1 ? idx / (zResolution - 1) : 0;
-          const idxFrac = flipDepthZ ? 1 - f : f;
-          const val = dimSlices[0]?.[safeIdx(dimLengths[0], idxFrac)] ?? 0;
-          return { frac: f, value: val, label: parseLoc(val, axisDimUnits[zIdx], verboseTime, timeResolution) };
-        })).map((tk, idx) => (
+        {(tNice.length > 0 ? tNice : tNiceAll).map((tk, idx) => (
           <group key={`tt-${idx}`} position={[hx, -hy + tk.frac * 2 * hy, hz]}>
             <CanvasText color={colorString} anchorX='left' anchorY='middle' fontSize={0.048} position={[0.07, 0, 0]}>
               {tk.label}

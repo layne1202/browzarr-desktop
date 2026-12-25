@@ -26,8 +26,8 @@ export const useDataFetcher = () => {
     const {plotType, preProject, setPlotType} = usePlotStore(useShallow(s => ({
         plotType: s.plotType, preProject: s.preProject, setPlotType: s.setPlotType
     })))
-    const {reFetch, useGT} = useZarrStore(useShallow(s => ({
-        reFetch: s.reFetch, useGT: s.useGT
+    const {reFetch, silentReFetchNonce, useGT} = useZarrStore(useShallow(s => ({
+        reFetch: s.reFetch, silentReFetchNonce: s.silentReFetchNonce, useGT: s.useGT
     })))
 
     //---- Local State ----//
@@ -175,7 +175,43 @@ export const useDataFetcher = () => {
         } else {
             setMetadata(null);
         }
-    }, [reFetch]); 
+    }, [reFetch]);
+
+    // Seamless in-place update for multi-file merged time stepping / playback:
+    // Preserves camera, depth layer (animProg), valueRange (OMZ clipping!), x/y/z crop,
+    // locked colorbar scale, projection, borders, and colormap with ZERO blank screen flash.
+    useEffect(() => {
+        if (silentReFetchNonce === 0 || !variable) return;
+        let cancelled = false;
+        useZarrStore.getState().setIsSilentFetching(true);
+        (async () => {
+            try {
+                const res = await arrayGetter();
+                if (cancelled) return;
+                if (res.scalingFactor !== undefined) {
+                    const prevSf = useGlobalStore.getState().scalingFactors;
+                    const nextSf = [...prevSf];
+                    nextSf[0] = res.scalingFactor;
+                    setScalingFactors(nextSf);
+                }
+                // Keep existing valueScales locked across timesteps so colormap & OMZ threshold stay comparable!
+                const curScales = useGlobalStore.getState().valueScales;
+                if (!curScales?.length || !Number.isFinite(curScales[0]?.minVal)) {
+                    setValueScales([res.valueScale]);
+                }
+                setDataShape(res.shape);
+                createDataTexture();
+            } catch (err) {
+                if (!cancelled) console.error("Silent multi-file step fetch failed:", err);
+            } finally {
+                if (!cancelled) useZarrStore.getState().setIsSilentFetching(false);
+            }
+        })();
+        return () => {
+            cancelled = true;
+            useZarrStore.getState().setIsSilentFetching(false);
+        };
+    }, [silentReFetchNonce]);
 
   useEffect(() => {
     // This cleanup function will run when the `textures` state is about to change,

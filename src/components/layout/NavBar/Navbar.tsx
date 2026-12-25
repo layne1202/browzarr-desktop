@@ -98,22 +98,24 @@ const Navbar = React.memo(function Navbar() {
 							<RotateCcw className="size-5" />
 						</Button>
 					</QuickTip>
-					<Button
-						variant="ghost"
-						size="icon"
-						className="size-10 cursor-pointer"
-						onClick={() => setUseOrtho(!useOrtho)}
-					>
-						<QuickTip message={useOrtho ? t.switchToPerspective : t.switchToOrtho}>
-							<div>
-								{useOrtho ? (
-									<Orthographic color={iconCol} className="size-7" />
-								) : (
-									<Perspective color={iconCol} className="size-7" />
-								)}
-							</div>
-						</QuickTip>
-					</Button>
+					{plotType !== "sphere" && (
+						<Button
+							variant="ghost"
+							size="icon"
+							className="size-10 cursor-pointer"
+							onClick={() => setUseOrtho(!useOrtho)}
+						>
+							<QuickTip message={useOrtho ? t.switchToPerspective : t.switchToOrtho}>
+								<div>
+									{useOrtho ? (
+										<Orthographic color={iconCol} className="size-7" />
+									) : (
+										<Perspective color={iconCol} className="size-7" />
+									)}
+								</div>
+							</QuickTip>
+						</Button>
+					)}
 					<PlotLineButton />
 					{plotOn && <span className="w-6 h-px bg-border/60 my-0.5" />}
 					{!isFlat && plotOn && (

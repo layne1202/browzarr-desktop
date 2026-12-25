@@ -19,6 +19,8 @@ export const shouldSkip = (p: any, texCoord: any, maskUV: any) => {
 
     If(skip.not(), () => {
         texCoord.assign(p.div(u.volumeScale).add(0.5));
+        // Wrap global 3D volume longitude smoothly to centralLon (default 160°E) before border/mask/data sampling
+        texCoord.x.assign(fract(texCoord.x.add(u.volumeLonShift)));
         If(u.flipDepthZ, () => {
             texCoord.z.assign(float(1.0).sub(texCoord.z));
         });

@@ -15,11 +15,11 @@ export function uniformUpdater(){
     const {cScale, cOffset, animProg, nanTransparency, volumeNanVisible, depthInterpMode, selectedBasinId, nanColor, fillValue, maskValue, valueRange, 
         useBorderTexture, borderColor, borderWidth, is360Deg, showBorders, interpPixels, smoothSeam180, smoothSeamWidthDeg, colorScale,
         xRange, yRange, zRange, quality, displacement, offsetNegatives, scalePoints,
-        pointSize, scaleIntensity, timeScale, plotType} = usePlotStore(useShallow(s => ({
+        pointSize, scaleIntensity, timeScale, plotType, centralLon} = usePlotStore(useShallow(s => ({
             cScale: s.cScale, cOffset: s.cOffset, animProg: s.animProg, nanTransparency: s.nanTransparency, volumeNanVisible: s.volumeNanVisible, depthInterpMode: s.depthInterpMode, selectedBasinId: s.selectedBasinId, nanColor: s.nanColor, fillValue: s.fillValue, maskValue: s.maskValue, valueRange: s.valueRange,
             useBorderTexture: s.useBorderTexture, borderColor: s.borderColor, borderWidth: s.borderWidth, is360Deg: s.is360Deg, showBorders: s.showBorders, interpPixels: s.interpPixels, smoothSeam180: s.smoothSeam180, smoothSeamWidthDeg: s.smoothSeamWidthDeg, colorScale: s.colorScale,
             xRange: s.xRange, yRange: s.yRange, zRange: s.zRange, quality: s.quality, displacement: s.displacement, offsetNegatives: s.offsetNegatives, scalePoints: s.scalePoints,
-            pointSize: s.pointSize, scaleIntensity: s.scaleIntensity, timeScale: s.timeScale, plotType: s.plotType
+            pointSize: s.pointSize, scaleIntensity: s.scaleIntensity, timeScale: s.timeScale, plotType: s.plotType, centralLon: s.centralLon
         })))
     const { useF16Textures, bivariate, textureArrayDepths, remapTexture, isWebGPU, 
         flipY, remapBorders, isFlat, shape, dataShape, mainTextures, dimNames, dimUnits} = useGlobalStore(useShallow(s => ({
@@ -100,6 +100,14 @@ export function uniformUpdater(){
         const volLayout = detectVolumeAxisLayout(dimNames[zIdx], dimUnits[zIdx]);
         const isDepthVol = plotType === 'volume' && volLayout === 'depth';
         u.flipDepthZ.value = isDepthVol && shouldFlipDepthZ(volLayout, zArray);
+        // Center global 3D Volume longitudinally on centralLon (default 160°E) with zero texture copy
+        if (plotType === 'volume' && isGlobalLon && !remapTexture) {
+            const lonMinDeg = (lonBounds[0] ?? -Math.PI) * (180 / Math.PI);
+            const rawShift = ((centralLon ?? 160) - (lonMinDeg + 180)) / 360;
+            u.volumeLonShift.value = ((rawShift % 1) + 1) % 1;
+        } else {
+            u.volumeLonShift.value = 0.0;
+        }
         u.depthInterpMode.value = isDepthVol
             ? (depthInterpMode === 'pchip' ? 2 : depthInterpMode === 'linear' ? 1 : 0)
             : 0;
@@ -115,7 +123,7 @@ export function uniformUpdater(){
         cScale, cOffset, nanTransparency, volumeNanVisible, fillValue, maskValue, valueRange,
         lonBounds, latBounds, useBorderTexture, borderWidth, is360Deg, showBorders,
         valueScales, useF16Textures, bivariateSelection, 
-        bivariate, textureArrayDepths, isFlat, shape, plotType, depthInterpMode, selectedBasinId, dimNames, dimUnits, zIdx, zArray, smoothSeam180, smoothSeamWidthDeg
+        bivariate, textureArrayDepths, isFlat, shape, plotType, depthInterpMode, selectedBasinId, dimNames, dimUnits, zIdx, zArray, smoothSeam180, smoothSeamWidthDeg, centralLon, remapTexture
     ])
     // --- BLOCKS --- //
     useEffect(()=>{
@@ -174,8 +182,17 @@ export function uniformUpdater(){
         }
         const aspectRatio = shape.y/shape.x
 	    const timeRatio = shape.z/shape.x;
+        const volLayout = detectVolumeAxisLayout(dimNames[zIdx], dimUnits[zIdx]);
+        const isDepthVol = plotType === 'volume' && volLayout === 'depth';
+        const flipZ = isDepthVol && shouldFlipDepthZ(volLayout, zArray);
         u.volumeScale.value = shape;
-        u.flatBounds.value.set(-xRange[1],-xRange[0],zRange[0] * timeRatio, zRange[1] * timeRatio);
+        // When depth is inverted (shallow top, deep bottom), slider Min zRange[0] clips the TOP & Max zRange[1] clips the BOTTOM
+        u.flatBounds.value.set(
+            -xRange[1],
+            -xRange[0],
+            (flipZ ? -zRange[1] : zRange[0]) * timeRatio,
+            (flipZ ? -zRange[0] : zRange[1]) * timeRatio,
+        );
         u.vertBounds.value.set(
             (flipY ? -yRange[1] : yRange[0]) * aspectRatio,
             (flipY ? -yRange[0] : yRange[1]) * aspectRatio,
@@ -184,7 +201,7 @@ export function uniformUpdater(){
             ? new THREE.Vector3(remapTexture.image.width, remapTexture.image.height, dataShape[0])
             : new THREE.Vector3(dataShape[2], dataShape[1], dataShape[0])
         u.steps.value = quality;
-    },[shape, xRange, yRange, zRange, dataShape, quality, flipY, remapTexture, plotType])
+    },[shape, xRange, yRange, zRange, dataShape, quality, flipY, remapTexture, plotType, dimNames, dimUnits, zIdx, zArray])
 
     // --- DISPLACEMENT UNIFORMS ---//
      useEffect(()=>{

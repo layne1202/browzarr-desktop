@@ -622,6 +622,44 @@ function buildAppMenu() {
         { label: en ? "Sphere Globe" : "球面地球", click: () => sendAction("view-sphere") },
         { label: en ? "Flat Map" : "平面地图", click: () => sendAction("view-flat") },
         { label: en ? "3D Volume" : "3D 体渲染", click: () => sendAction("view-volume") },
+        {
+          label: en ? "Camera Angles" : "视角",
+          submenu: [
+            {
+              label: en ? "Flat Map" : "平面视图",
+              submenu: [
+                { label: en ? "Default (160°E)" : "默认中心 (160°E)", click: () => sendAction("cam-flat-160e") },
+                { label: en ? "Pacific (160°W)" : "太平洋中心 (160°W)", click: () => sendAction("cam-flat-160w") },
+                { label: en ? "Atlantic (0°)" : "大西洋中心 (0°)", click: () => sendAction("cam-flat-0") },
+                { label: en ? "North Polar" : "北极俯视", click: () => sendAction("cam-flat-npole") },
+                { label: en ? "South Polar" : "南极俯视", click: () => sendAction("cam-flat-spole") },
+              ],
+            },
+            {
+              label: en ? "Sphere Globe" : "球面视图",
+              submenu: [
+                { label: en ? "Default (160°E)" : "默认中心 (160°E)", click: () => sendAction("cam-sphere-160e") },
+                { label: en ? "East Asia / China" : "东亚 · 中国", click: () => sendAction("cam-sphere-china") },
+                { label: en ? "Pacific Ocean" : "太平洋", click: () => sendAction("cam-sphere-pac") },
+                { label: en ? "Atlantic Ocean" : "大西洋", click: () => sendAction("cam-sphere-atl") },
+                { label: en ? "Indian Ocean" : "印度洋", click: () => sendAction("cam-sphere-ind") },
+                { label: en ? "Arctic (North Pole)" : "北极", click: () => sendAction("cam-sphere-north") },
+                { label: en ? "Antarctic (South Pole)" : "南极", click: () => sendAction("cam-sphere-south") },
+              ],
+            },
+            {
+              label: en ? "3D Volume" : "体渲染",
+              submenu: [
+                { label: en ? "Isometric 3/4 (Default)" : "等轴测 3/4（默认）", click: () => sendAction("cam-vol-iso") },
+                { label: en ? "Top (Map Surface)" : "俯视（顶面）", click: () => sendAction("cam-vol-top") },
+                { label: en ? "Front (Lon–Depth)" : "正视（经度-深度）", click: () => sendAction("cam-vol-front") },
+                { label: en ? "Side (Lat–Depth)" : "侧视（纬度-深度）", click: () => sendAction("cam-vol-side") },
+                { label: en ? "Bottom (Seafloor)" : "仰视（海底）", click: () => sendAction("cam-vol-bottom") },
+                { label: en ? "Back" : "背视", click: () => sendAction("cam-vol-back") },
+              ],
+            },
+          ],
+        },
         { type: "separator" },
         { label: en ? "Reload" : "刷新", accelerator: "CmdOrCtrl+R", role: "reload" },
         { label: en ? "Force Reload" : "强制刷新", accelerator: "CmdOrCtrl+Shift+R", role: "forceReload" },

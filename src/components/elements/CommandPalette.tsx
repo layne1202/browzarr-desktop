@@ -58,7 +58,7 @@ export const CommandPalette = () => {
 
     const items: CmdItem[] = [
       // Views
-      { id: "view-sphere", keywords: "sphere globe 球面", labelZh: "切换到球面地球视图", labelEn: "Switch to Sphere Globe", categoryZh: "视图", categoryEn: "View", run: () => { ps().setPlotType("sphere"); ps().setUseOrtho(false); } },
+      { id: "view-sphere", keywords: "sphere globe 球面", labelZh: "切换到球面地球视图", labelEn: "Switch to Sphere Globe", categoryZh: "视图", categoryEn: "View", run: () => { ps().setPlotType("sphere"); ps().setUseOrtho(true); } },
       { id: "view-flat", keywords: "flat map 平面", labelZh: "切换到平面地图视图", labelEn: "Switch to Flat Map", categoryZh: "视图", categoryEn: "View", run: () => { ps().setPlotType("flat"); ps().setUseOrtho(true); } },
       { id: "view-vol", keywords: "volume 3d cube 体渲染", labelZh: "切换到 3D 体渲染视图", labelEn: "Switch to 3D Volume", categoryZh: "视图", categoryEn: "View", run: () => { ps().setPlotType("volume"); ps().setUseOrtho(false); } },
       { id: "reset-all", keywords: "reset r 重置 初始", labelZh: "完全重置视图与叠加态", labelEn: "Full Reset View & Overlays", categoryZh: "视图", categoryEn: "View", run: () => performFullReset() },

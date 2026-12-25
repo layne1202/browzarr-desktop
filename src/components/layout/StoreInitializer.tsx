@@ -18,6 +18,8 @@ import { useGraphStore } from "@/stores/GraphStore";
 import { GetZarrMetadata, GetTitleDescription } from '@/data/zarr/ZarrLoaderLRU';
 import { GetVariableNames } from '@/data/zarr/utils';
 import { loadGeoTiff, GEOTIFF_EXT_REGEX } from "@/data/loaders/loadGeoTiff";
+import { DEFAULT_NATIVE_CRS, lonLatToSphereDir } from "@/data/geo/projectionPresets";
+import { reproject } from "@/gpu/textures/ProjectionTexture";
 
 // Bumped on every setupZarr call so a slower, older store can't overwrite a newer one
 let loadToken = 0;
@@ -248,9 +250,60 @@ function StoreInitializerInner() {
 			const offA = bridge.onMenuAction((action: string) => {
 				const ps = usePlotStore.getState();
 				switch (action) {
-					case "view-sphere": ps.setPlotType("sphere"); ps.setUseOrtho(false); break;
+					case "view-sphere": ps.setPlotType("sphere"); ps.setUseOrtho(true); break;
 					case "view-flat": ps.setPlotType("flat"); ps.setUseOrtho(true); break;
 					case "view-volume": ps.setPlotType("volume"); ps.setUseOrtho(false); break;
+					// Flat camera angles
+					case "cam-flat-160e":
+					case "cam-flat-160w":
+					case "cam-flat-0":
+					case "cam-flat-npole":
+					case "cam-flat-spole": {
+						ps.setPlotType("flat");
+						ps.setUseOrtho(true);
+						const crsMap: Record<string, { lon: number; proj: string }> = {
+							"cam-flat-160e": { lon: 160, proj: "+proj=eqc +lon_0=160 +datum=WGS84 +units=m +no_defs" },
+							"cam-flat-160w": { lon: -160, proj: "+proj=eqc +lon_0=-160 +datum=WGS84 +units=m +no_defs" },
+							"cam-flat-0": { lon: 0, proj: "+proj=eqc +lon_0=0 +datum=WGS84 +units=m +no_defs" },
+							"cam-flat-npole": { lon: 160, proj: "+proj=stere +lat_0=90 +lat_ts=70 +lon_0=160 +datum=WGS84 +units=m +no_defs" },
+							"cam-flat-spole": { lon: 160, proj: "+proj=stere +lat_0=-90 +lat_ts=-70 +lon_0=160 +datum=WGS84 +units=m +no_defs" },
+						};
+						const cfg = crsMap[action];
+						usePlotStore.setState({ nativeCRS: ps.nativeCRS || DEFAULT_NATIVE_CRS, destCRS: cfg.proj, centralLon: cfg.lon });
+						requestAnimationFrame(() => reproject(540));
+						break;
+					}
+					// Sphere camera angles
+					case "cam-sphere-160e":
+					case "cam-sphere-china":
+					case "cam-sphere-pac":
+					case "cam-sphere-atl":
+					case "cam-sphere-ind":
+					case "cam-sphere-north":
+					case "cam-sphere-south": {
+						ps.setPlotType("sphere");
+						ps.setUseOrtho(true);
+						const viewMap: Record<string, [number, number, [number, number, number]?]> = {
+							"cam-sphere-160e": [160, 0],
+							"cam-sphere-china": [110, 30],
+							"cam-sphere-pac": [-160, 0],
+							"cam-sphere-atl": [-30, 15],
+							"cam-sphere-ind": [80, -15],
+							"cam-sphere-north": [160, 88, [0, 0, -1]],
+							"cam-sphere-south": [160, -88, [0, 0, 1]],
+						};
+						const [lon, lat, up] = viewMap[action];
+						const [dx, dy, dz] = lonLatToSphereDir(lon, lat);
+						ps.setCameraPreset([dx, dy, dz], up);
+						break;
+					}
+					// Volume camera angles
+					case "cam-vol-iso": ps.setPlotType("volume"); ps.setUseOrtho(false); ps.setCameraPreset([-1, 0.72, 1], [0, 1, 0]); break;
+					case "cam-vol-top": ps.setPlotType("volume"); ps.setUseOrtho(false); ps.setCameraPreset([0, 1, 0.001], [0, 0, -1]); break;
+					case "cam-vol-front": ps.setPlotType("volume"); ps.setUseOrtho(false); ps.setCameraPreset([0, 0, 1], [0, 1, 0]); break;
+					case "cam-vol-side": ps.setPlotType("volume"); ps.setUseOrtho(false); ps.setCameraPreset([1, 0, 0], [0, 1, 0]); break;
+					case "cam-vol-bottom": ps.setPlotType("volume"); ps.setUseOrtho(false); ps.setCameraPreset([0, -1, 0.001], [0, 0, 1]); break;
+					case "cam-vol-back": ps.setPlotType("volume"); ps.setUseOrtho(false); ps.setCameraPreset([0, 0, -1], [0, 1, 0]); break;
 					case "tool-stats": {
 						if (!useGlobalStore.getState().plotOn) break;
 						prepareCleanToolMode("modal");

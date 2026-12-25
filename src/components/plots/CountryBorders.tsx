@@ -32,30 +32,28 @@ function appendSegmentPairs(
 
 // Module-level JSON cache so switching datasets or remounting never re-fetches/re-parses GeoJSON
 let cachedWorldFeatures: any[] | null = null;
-let cachedTenDashFeatures: any[] | null = null;
-let cachedLoadPromise: Promise<[any[], any[]]> | null = null;
+let cachedLoadPromise: Promise<any[]> | null = null;
 
-function loadStandardBorders(): Promise<[any[], any[]]> {
-    if (cachedWorldFeatures && cachedTenDashFeatures) {
-        return Promise.resolve([cachedWorldFeatures, cachedTenDashFeatures]);
+function loadStandardBorders(): Promise<any[]> {
+    if (cachedWorldFeatures) {
+        return Promise.resolve(cachedWorldFeatures);
     }
     if (!cachedLoadPromise) {
-        cachedLoadPromise = Promise.all([
-            fetch('./world_countries_chn.json').then((r) => r.json()).then((d) => d.features ?? []),
-            fetch('./china_ten_dash_line.json').then((r) => r.json()).then((d) => d.features ?? []),
-        ]).then(([world, tdl]) => {
-            cachedWorldFeatures = world;
-            cachedTenDashFeatures = tdl;
-            return [world, tdl] as [any[], any[]];
-        }).catch((err) => {
-            cachedLoadPromise = null;
-            throw err;
-        });
+        cachedLoadPromise = fetch('./world_countries_chn.json')
+            .then((r) => r.json())
+            .then((d) => {
+                cachedWorldFeatures = d.features ?? [];
+                return cachedWorldFeatures as any[];
+            })
+            .catch((err) => {
+                cachedLoadPromise = null;
+                throw err;
+            });
     }
     return cachedLoadPromise;
 }
 
-function Reproject([x, y] : [number, number], xBounds: [number, number], yBounds: [number, number], proj : Converter | undefined){
+function Reproject([x, y] : [number, number], xBounds: [number, number], yBounds: [number, number], proj : Converter | undefined, preserveShiftedX = false){
     const {remapTexture, remapBorders, flipY} = useGlobalStore.getState()
 	let [newX, newY] = [x, y];
 	if (remapTexture && proj){
@@ -66,7 +64,7 @@ function Reproject([x, y] : [number, number], xBounds: [number, number], yBounds
     newY = (flipY && !remapBorders) ? 1 - newY : newY;
     if (remapBorders && !remapTexture){
         const [newV, _valid] = sampleCRS(remapBorders, newX, newY)
-        newX = newV.x;
+        if (!preserveShiftedX) newX = newV.x;
         // ySpace inside createIrregularUV is always ascending [yMin..yMax];
         // DataCube flips vertically via group scale.y=-1 when flipY=true.
         newY = flipY ? 1 - newV.y : newV.y;
@@ -95,8 +93,8 @@ function wrapLon(lon: number, bounds: [number, number], bypass?:boolean) {
 }
 
 function Borders({ features, radius = 1.001, zOffset = 0, colorHex }: { features: any[]; radius?: number; zOffset?: number; colorHex?: string }){
-    const { plotType, nativeCRS, destCRS } = usePlotStore(useShallow(s => ({
-        plotType:s.plotType, nativeCRS:s.nativeCRS, destCRS:s.destCRS
+    const { plotType, nativeCRS, destCRS, centralLon, is360Deg } = usePlotStore(useShallow(s => ({
+        plotType:s.plotType, nativeCRS:s.nativeCRS, destCRS:s.destCRS, centralLon:s.centralLon, is360Deg:s.is360Deg
     })))
     const {remapTexture, remapBorders, flipY} = useGlobalStore(useShallow(s => ({
         remapTexture:s.remapTexture, remapBorders:s.remapBorders, flipY:s.flipY
@@ -107,6 +105,11 @@ function Borders({ features, radius = 1.001, zOffset = 0, colorHex }: { features
     // On Sphere/Volume/PointCloud/unprojected FlatMap, bounds are geographic degrees from geoAxis.
     const xArray = remapTexture ? dimAxis.xArray : geoAxis.xArray;
     const yArray = remapTexture ? dimAxis.yArray : geoAxis.yArray;
+    const isGlobalVolShifted = useMemo(() => {
+        if (plotType !== 'volume' || remapTexture || !xArray || xArray.length < 2) return false;
+        const span = Math.abs(Number(xArray[xArray.length - 1]) - Number(xArray[0]));
+        return is360Deg || span >= 350;
+    }, [plotType, remapTexture, xArray, is360Deg]);
     const [xBounds, yBounds] = useMemo(()=>{ 
         if (!xArray?.length || !yArray?.length || xArray.length < 2 || yArray.length < 2) {
             return [[-180, 180] as [number, number], [-90, 90] as [number, number]]
@@ -117,8 +120,12 @@ function Borders({ features, radius = 1.001, zOffset = 0, colorHex }: { features
         const maxY = yArray.at(-1) as number
         const dx = (maxX - minX) / (xArray.length - 1) / 2  // Pad by half a cell to match shader bounds (useCoordBounds)
         const dy = (maxY - minY) / (yArray.length - 1) / 2
+        if (isGlobalVolShifted) {
+            const cLon = centralLon ?? 160;
+            return [[cLon - 180, cLon + 180] as [number, number], [minY - dy, maxY + dy] as [number, number]];
+        }
         return [[minX - dx, maxX + dx] as [number, number], [minY - dy, maxY + dy] as [number, number]]
-    },[xArray, yArray])
+    },[xArray, yArray, isGlobalVolShifted, centralLon])
     const spherize = plotType ==='sphere'
     const proj = useMemo(()=>{
 		try{
@@ -137,7 +144,7 @@ function Borders({ features, radius = 1.001, zOffset = 0, colorHex }: { features
                 const [x, y, z] = Spherize([-lon, lat], radius);
                 return new THREE.Vector3(x, y, z);
             }
-            const [x, y, z] = Reproject([wrapLon(lon, xBounds, Boolean(remapTexture)), lat], xBounds, yBounds, proj);
+            const [x, y, z] = Reproject([wrapLon(lon, xBounds, Boolean(remapTexture)), lat], xBounds, yBounds, proj, isGlobalVolShifted);
             return new THREE.Vector3(x, y, z + zOffset);
         };
 
@@ -167,7 +174,7 @@ function Borders({ features, radius = 1.001, zOffset = 0, colorHex }: { features
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
         return geometry;
-    }, [features, spherize, radius, zOffset, xBounds, remapTexture, remapBorders, flipY, yBounds, proj]);
+    }, [features, spherize, radius, zOffset, xBounds, remapTexture, remapBorders, flipY, yBounds, proj, isGlobalVolShifted]);
 
     const lineSegments = useMemo(() => new THREE.LineSegments(mergedGeometry, lineShaderMat), [mergedGeometry, lineShaderMat]);
 
@@ -178,7 +185,6 @@ function Borders({ features, radius = 1.001, zOffset = 0, colorHex }: { features
 }
 const CountryBorders = () => {
     const [worldFeatures, setWorldFeatures] = useState<any[] | null>(cachedWorldFeatures)
-    const [tenDashFeatures, setTenDashFeatures] = useState<any[] | null>(cachedTenDashFeatures)
     const [swapSides, setSwapSides] = useState<boolean>(false)
 
     const {dataShape, shape, borderCompatible, dimNames, dimUnits} = useGlobalStore(useShallow(s => ({
@@ -205,10 +211,9 @@ const CountryBorders = () => {
     })
     useEffect(()=>{
         let alive = true;
-        loadStandardBorders().then(([world, tdl]) => {
+        loadStandardBorders().then((world) => {
             if (!alive) return;
             setWorldFeatures(world);
-            setTenDashFeatures(tdl);
         }).catch(() => {});
         return () => { alive = false; };
     },[])
@@ -233,7 +238,6 @@ const CountryBorders = () => {
                 rotation={[0, 0, 0]} 
             >
                 {worldFeatures && <Borders features={worldFeatures} radius={1.0012} />}
-                {tenDashFeatures && <Borders features={tenDashFeatures} radius={1.0022} zOffset={0.0012} colorHex="#b91c1c" />}
             </group>
         </group>
     )

@@ -241,7 +241,7 @@ export const CrossSectionPanel = () => {
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   const [smooth, setSmooth] = useState(true);
-  const [showContours, setShowContours] = useState(false);
+  const [showContours, setShowContours] = useState(true);
   const [contourMode, setContourMode] = useState<"auto" | "step" | "values">("auto");
   const [contourCount, setContourCount] = useState<number>(8);
   const [contourRangeSrc, setContourRangeSrc] = useState<"slice" | "colorbar">("slice");
@@ -253,9 +253,11 @@ export const CrossSectionPanel = () => {
   const [contourMeta, setContourMeta] = useState<{
     minV: number; maxV: number; step: number; count: number; suggested: number[]; activeLevels: number[];
   }>({ minV: 0, maxV: 0, step: 0, count: 0, suggested: [], activeLevels: [] });
-  const [depthMode, setDepthMode] = useState<DepthScaleMode>("index");
+  const [depthMode, setDepthMode] = useState<DepthScaleMode>("linear");
   const [invertVert, setInvertVert] = useState<boolean | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{ hLabel: string; vLabel: string; val: string } | null>(null);
+  const [editingCoord, setEditingCoord] = useState(false);
+  const [coordInputVal, setCoordInputVal] = useState("");
 
   // Draggable & resizable state (null pos = default bottom-right dock, clear of main plot, right toolbar & footer)
   const [panelWidth, setPanelWidth] = useState(520);
@@ -872,12 +874,202 @@ export const CrossSectionPanel = () => {
     }
   };
 
+  // Helper: ensure switching to lat/lon/depth cross-section always returns to 3D Volume mode
+  const switchToVolSection = (axis: "x" | "y" | "z") => {
+    const ps = usePlotStore.getState();
+    ps.setTransectMode(false);
+    if (ps.plotType !== "volume") {
+      ps.setPlotType("volume");
+      ps.setUseOrtho(false);
+    }
+    selectCrossSectionAxis(axis);
+  };
+
+  // Snap user-typed coordinate value (lon/lat/depth) to nearest grid index
+  const commitCoordInput = () => {
+    setEditingCoord(false);
+    const num = parseFloat(coordInputVal.trim());
+    if (!Number.isFinite(num) || !fixedCoordArr || fixedCoordArr.length < 2) return;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < fixedCoordArr.length; i++) {
+      const d = Math.abs(Number(fixedCoordArr[i]) - num);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    const nextPos = fixedCoordArr.length > 1 ? bestIdx / (fixedCoordArr.length - 1) : 0;
+    setPos(nextPos);
+  };
+
   const handleExportPNG = () => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || !section) return;
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
+    const out = document.createElement("canvas");
+    out.width = cssW * dpr;
+    out.height = cssH * dpr;
+    const ctx = out.getContext("2d");
+    if (!ctx) return;
+
+    // Always export Cross-Section PNG with a crisp pure-white archival background
+    const cBg = "#ffffff";
+    const cFrame = "rgba(15, 23, 42, 0.45)";
+    const cTitle = "#0f172a";
+    const cAxis = "#1e293b";
+    const cTick = "#334155";
+    const cSub = "#475569";
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = cBg;
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    // Draw the active plotted image interior directly from the live canvas (avoids duplicating marching-squares logic)
+    // Re-tint dark frame background outside plot area cleanly to pure white:
+    const srcScaleX = canvas.width / cssW;
+    const srcScaleY = canvas.height / cssH;
+    ctx.drawImage(
+      canvas,
+      padL * srcScaleX,
+      padT * srcScaleY,
+      plotW * srcScaleX,
+      plotH * srcScaleY,
+      padL,
+      padT,
+      plotW,
+      plotH
+    );
+
+    // Pure white border & crisp dark journal title/axes/ticks/colorbar
+    ctx.strokeStyle = cFrame;
+    ctx.lineWidth = 1.0;
+    ctx.strokeRect(padL, padT, plotW, plotH);
+
+    ctx.fillStyle = cTitle;
+    ctx.font = "600 13px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    const niceVar = beautifyScientificText(variable ?? "");
+    const titleStr =
+      crossSectionAxis === "transect"
+        ? `${niceVar} — ${zh ? "A→B 大圆断面" : "A→B Transect"}`
+        : crossSectionAxis === "y"
+          ? `${niceVar} — ${zh ? "沿纬线剖面" : "Zonal Section"} (${fixedDimName} = ${fixedCoordLabel})`
+          : crossSectionAxis === "x"
+            ? `${niceVar} — ${zh ? "沿经线剖面" : "Meridional Section"} (${fixedDimName} = ${fixedCoordLabel})`
+            : `${niceVar} — ${zh ? "水平深度切片" : "Horizontal Slice"} (${fixedDimName} = ${fixedCoordLabel})`;
+    ctx.fillText(titleStr, padL + plotW / 2, 22);
+
+    // X ticks
+    const xTicks = 5;
+    ctx.strokeStyle = cFrame;
+    ctx.fillStyle = cTick;
+    ctx.font = "10.5px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    for (let i = 0; i <= xTicks; i++) {
+      const f = i / xTicks;
+      const x = padL + f * plotW;
+      const cIdx = Math.min(section.cols - 1, Math.max(0, Math.round(f * (section.cols - 1))));
+      const lbl =
+        crossSectionAxis === "transect" && section.path
+          ? `${Math.round(section.path[cIdx].distKm)}`
+          : fmtCleanTick(horizArray?.[cIdx], horizUnit);
+      ctx.beginPath();
+      ctx.moveTo(x, padT + plotH);
+      ctx.lineTo(x, padT + plotH + 4);
+      ctx.stroke();
+      ctx.fillText(lbl, x, padT + plotH + 16);
+    }
+    ctx.fillStyle = cAxis;
+    ctx.font = "500 11.5px system-ui, -apple-system, sans-serif";
+    ctx.fillText(
+      horizUnit && !horizUnit.toLowerCase().includes("deg") ? `${horizName} [${horizUnit}]` : horizName,
+      padL + plotW / 2,
+      cssH - 10
+    );
+
+    // Y ticks
+    const yTicks = 4;
+    ctx.textAlign = "right";
+    ctx.fillStyle = cTick;
+    ctx.font = "10.5px system-ui, -apple-system, sans-serif";
+    for (let i = 0; i <= yTicks; i++) {
+      const f = i / yTicks;
+      const y = padT + f * plotH;
+      let lbl = "";
+      if (isHorizSlice) {
+        const srcIdx = Math.min(section.rows - 1, Math.max(0, Math.round((yAsc ? 1 - f : f) * (section.rows - 1))));
+        lbl = fmtCleanTick(yArray?.[srcIdx], vertUnit);
+      } else {
+        const vf = shouldInvertVert ? f : 1 - f;
+        let zv: number;
+        if (effectiveDepthMode === "index") {
+          const z = Math.min(section.rows - 1, Math.max(0, Math.round(vf * (section.rows - 1))));
+          zv = zMetrics.arr[z];
+        } else if (effectiveDepthMode === "log") {
+          zv = Math.pow(10, zMetrics.zLogMin + vf * (zMetrics.zLogMax - zMetrics.zLogMin));
+        } else {
+          zv = zMetrics.zMin + vf * (zMetrics.zMax - zMetrics.zMin);
+        }
+        lbl = fmtCleanTick(zv, vertUnit);
+      }
+      ctx.beginPath();
+      ctx.moveTo(padL - 4, y);
+      ctx.lineTo(padL, y);
+      ctx.stroke();
+      ctx.fillText(lbl, padL - 8, y + 4);
+    }
+    ctx.save();
+    ctx.translate(14, padT + plotH / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = "center";
+    ctx.fillStyle = cAxis;
+    ctx.font = "500 11.5px system-ui, -apple-system, sans-serif";
+    const scaleTag = !isHorizSlice && isDepthVol && effectiveDepthMode === "log" ? " (log)" : "";
+    const cleanVertUnit =
+      vertUnit && !vertUnit.toLowerCase().includes("since") && !vertUnit.toLowerCase().includes("deg")
+        ? ` [${vertUnit}]`
+        : "";
+    ctx.fillText(`${vertName}${cleanVertUnit}${scaleTag}`, 0, 0);
+    ctx.restore();
+
+    // Right colorbar
+    const span = section.rangeV / Math.max(cScale, 1e-6);
+    const cbMin = section.minV - cOffset * span;
+    const cbMax = cbMin + span;
+    const cbX = padL + plotW + 14;
+    const cbW = 14;
+    for (let py = 0; py < plotH; py++) {
+      const f = 1 - py / Math.max(plotH - 1, 1);
+      const [r, g, b] = sampleColormap(Math.max(0, Math.min(0.995, f)), colormap);
+      ctx.fillStyle = `rgb(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)})`;
+      ctx.fillRect(cbX, padT + py, cbW, 1.5);
+    }
+    ctx.strokeStyle = cFrame;
+    ctx.lineWidth = 0.9;
+    ctx.strokeRect(cbX, padT, cbW, plotH);
+    ctx.textAlign = "left";
+    ctx.fillStyle = cTick;
+    ctx.font = "10.5px system-ui, -apple-system, sans-serif";
+    for (const tk of computeNiceLinearTicks(cbMin, cbMax, 5)) {
+      const ty = padT + (1 - tk.frac) * plotH;
+      ctx.beginPath();
+      ctx.moveTo(cbX + cbW, ty);
+      ctx.lineTo(cbX + cbW + 3, ty);
+      ctx.stroke();
+      ctx.fillText(tk.label, cbX + cbW + 5, ty + 3.5);
+    }
+    const dispUnitStr = formatConvertedUnit(units?.[0], unitConversion);
+    if (dispUnitStr) {
+      ctx.fillStyle = cSub;
+      ctx.font = "10px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(beautifyScientificText(dispUnitStr), cbX + cbW / 2, padT - 6);
+    }
+
     const link = document.createElement("a");
     link.download = `${variable ?? "section"}_${crossSectionAxis}_${crossSectionAxis === "transect" ? "AB" : sliceIndex}.png`;
-    link.href = canvas.toDataURL("image/png");
+    link.href = out.toDataURL("image/png");
     link.click();
   };
 
@@ -959,7 +1151,7 @@ export const CrossSectionPanel = () => {
           <div className="inline-flex items-center rounded-lg bg-muted/70 p-0.5 text-[11px]">
             <button
               type="button"
-              onClick={() => selectCrossSectionAxis("y")}
+              onClick={() => switchToVolSection("y")}
               className={`px-2 py-0.5 rounded-md font-medium cursor-pointer transition-all ${
                 crossSectionAxis === "y" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
               }`}
@@ -968,7 +1160,7 @@ export const CrossSectionPanel = () => {
             </button>
             <button
               type="button"
-              onClick={() => selectCrossSectionAxis("x")}
+              onClick={() => switchToVolSection("x")}
               className={`px-2 py-0.5 rounded-md font-medium cursor-pointer transition-all ${
                 crossSectionAxis === "x" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
               }`}
@@ -978,7 +1170,7 @@ export const CrossSectionPanel = () => {
             {isDepthVol && (
               <button
                 type="button"
-                onClick={() => selectCrossSectionAxis("z")}
+                onClick={() => switchToVolSection("z")}
                 title={zh ? "固定深度层绘制水平分布图（联动 3D 蓝色 Z 切片面）" : "Horizontal depth-layer slice (linked to 3D Z plane)"}
                 className={`px-2 py-0.5 rounded-md font-medium cursor-pointer transition-all ${
                   crossSectionAxis === "z" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
@@ -1308,20 +1500,20 @@ export const CrossSectionPanel = () => {
             )}
           </div>
         </div>
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0 ml-1">
           <Button
             size="sm"
             variant="ghost"
-            className="h-6 px-2 text-[11px] cursor-pointer gap-1 text-muted-foreground hover:text-foreground"
+            className="h-6 px-1.5 text-[10.5px] font-mono cursor-pointer gap-1 text-muted-foreground hover:text-foreground shrink-0 whitespace-nowrap"
             onClick={handleExportPNG}
-            title={zh ? "导出高清 PNG（含当前等值线与色标）" : "Export PNG"}
+            title={zh ? "导出纯白背景高清 PNG（含当前等值线与色标）" : "Export pure-white background PNG"}
           >
-            <Download className="size-3" /> PNG
+            <Download className="size-3" />PNG
           </Button>
           <Button
             size="icon"
             variant="ghost"
-            className="h-6 w-6 rounded-full cursor-pointer text-muted-foreground hover:text-foreground"
+            className="h-6 w-6 rounded-full cursor-pointer text-muted-foreground hover:text-foreground shrink-0"
             onClick={() => closeCrossSection()}
             aria-label={zh ? "关闭截面图" : "Close section"}
           >
@@ -1370,9 +1562,37 @@ export const CrossSectionPanel = () => {
           </div>
         ) : (
           <>
-            <span className="shrink-0 font-medium text-muted-foreground min-w-[106px] tabular-nums">
-              {fixedDimName}: <span className="text-foreground font-mono">{fixedCoordLabel}</span>
-            </span>
+            <div className="shrink-0 font-medium text-muted-foreground min-w-[118px] tabular-nums flex items-center gap-1">
+              <span>{fixedDimName}:</span>
+              {editingCoord ? (
+                <input
+                  type="number"
+                  autoFocus
+                  step="any"
+                  value={coordInputVal}
+                  onChange={(e) => setCoordInputVal(e.target.value)}
+                  onBlur={commitCoordInput}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") commitCoordInput();
+                    else if (e.key === "Escape") setEditingCoord(false);
+                  }}
+                  className="w-[68px] h-5 px-1 rounded border border-primary/50 bg-background text-foreground font-mono text-[11px] outline-none"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const raw = Number(fixedCoordArr?.[sliceIndex]);
+                    setCoordInputVal(Number.isFinite(raw) ? String(Number(raw.toFixed(2))) : "");
+                    setEditingCoord(true);
+                  }}
+                  title={zh ? "点击自定义输入数值" : "Click to type exact coordinate"}
+                  className="text-foreground font-mono px-1 py-0.5 rounded hover:bg-muted/80 hover:text-primary border border-transparent hover:border-border/60 cursor-pointer transition-colors"
+                >
+                  {fixedCoordLabel}
+                </button>
+              )}
+            </div>
             <input
               type="range"
               min={0}

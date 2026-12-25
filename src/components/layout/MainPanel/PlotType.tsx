@@ -69,7 +69,7 @@ const PlotType = () => {
             className={`mb-2 w-12 h-12 flex items-center justify-center cursor-pointer transition-transform duration-100 ease-out hover:scale-90 ${isLargePointCloud ? 'bg-amber-400 hover:bg-amber-200' : ''}`}
             onClick={() => {
               setPlotType(val);
-              if (val === "flat") {
+              if (val === "flat" || val === "sphere") {
                 setUseOrtho(true);
               } else {
                 setUseOrtho(false);

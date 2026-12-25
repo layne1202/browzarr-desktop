@@ -2,7 +2,7 @@
 
 import React from 'react'
 import '../css/MainPanel.css'
-import {PlotType, Variables, Colormaps, AdjustPlot, Dataset, PlayButton} from '@/components/ui'
+import {PlotType, Variables, Colormaps, AdjustPlot, Dataset} from '@/components/ui'
 import { Card } from "@/components/ui/card"
 import { useGlobalStore } from '@/stores/GlobalStore';
 import { useShallow } from 'zustand/shallow';
@@ -19,7 +19,6 @@ const MainPanel = () => {
       <PlotType />
       <Colormaps />
       <AdjustPlot  />
-      {!isFlat && <PlayButton />}
     </Card>
   )
 }

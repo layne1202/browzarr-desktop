@@ -56,18 +56,25 @@ export async function GetArray(varOveride?: string) {
     // Where the output array starts, in (coarsened) absolute coordinates
     const sliceStart = slices.map(([lo], i) => lo / kernels[i]);
 
-    const scalarIndices = (ndSlices && ndSlices.length > 0) ? ndSlices.filter(s => typeof s === "number").join("_") : "";
-    let cacheBase = scalarIndices !== "" ? `${initStore}_${targetVariable}_${scalarIndices}` : `${initStore}_${targetVariable}`;
-    if (rank >= 4 && idx4D !== undefined && idx4D !== null) {
-        cacheBase = `${cacheBase}_time${idx4D}`;
-    }
-
     // Selection for the non-plotted dims. Plotted dims are overwritten per chunk.
     const baseSelection: Selection = Array.from({ length: rank }, (_, i) => {
         const s = ndSlices?.[i] as Range | number | undefined;
         if (dims.includes(i)) return [0, shape[i]];
         if (Array.isArray(s)) return [s[0], s[1] ?? shape[i]];
         return s ?? (rank >= 4 && i === 0 ? idx4D ?? 0 : 0);
+    });
+
+    // Include ALL non-plotted dimension slice ranges/indices in cacheBase!
+    // Fixes critical multi-file bug where LayerBar stores time step as [t, t+1] in ndSlices,
+    // causing every timestep to collide on the same t=0 cache entry.
+    const nonPlottedKey = baseSelection
+        .map((sel, i) => (dims.includes(i) ? "P" : Array.isArray(sel) ? `${sel[0]}-${sel[1]}` : `${sel}`))
+        .join("_");
+    let cacheBase = nonPlottedKey ? `${initStore}_${targetVariable}_${nonPlottedKey}` : `${initStore}_${targetVariable}`;
+    // Record the exact cacheBase used for this store+variable so GetCurrentArray() ALWAYS matches 1:1
+    const prevKeys = useZarrStore.getState().activeCacheKeys;
+    useZarrStore.setState({
+        activeCacheKeys: { ...prevKeys, [`${initStore}::${targetVariable}`]: cacheBase },
     });
     // Scalar dims are collapsed by the fetch, so a dim's index in the raw shape
     // is the number of range dims before it

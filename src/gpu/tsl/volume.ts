@@ -1,5 +1,5 @@
 import {
-    abs, any, Break, ceil, clamp, Discard, EPSILON, float, floor, Fn, greaterThanEqual, If, int,
+    abs, any, Break, ceil, clamp, Discard, EPSILON, float, floor, Fn, fract, greaterThanEqual, If, int,
     ivec3, lessThan, Loop, max, min, select, sign, uniform, uv, vec2, vec3, vec4
 } from 'three/tsl';
 import * as THREE from 'three/webgpu';
@@ -105,10 +105,10 @@ export const createOrthoSliceMaterial = (axis: 'x' | 'y' | 'z') => {
         const zForY = select(u.flipDepthZ, float(1.0).sub(puv.y), puv.y);
         const rawCoord =
             axis === 'x'
-                ? vec3(sliceOffset, puv.y, zForX)
+                ? vec3(fract(sliceOffset.add(u.volumeLonShift)), puv.y, zForX)
                 : axis === 'y'
-                    ? vec3(puv.x, sliceOffset, zForY)
-                    : vec3(puv.x, puv.y, sliceOffset);
+                    ? vec3(fract(puv.x.add(u.volumeLonShift)), sliceOffset, zForY)
+                    : vec3(fract(puv.x.add(u.volumeLonShift)), puv.y, sliceOffset);
         const texCoord = clamp(
             rawCoord,
             vec3(0.0),

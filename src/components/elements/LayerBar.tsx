@@ -2,9 +2,10 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/shallow";
-import { ChevronLeft, ChevronRight, Clock, Layers, Pause, Play, Files } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Layers, Pause, Play, Files, Settings2 } from "lucide-react";
 import { invalidate } from "@react-three/fiber";
 import { Slider } from "@/components/ui";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useGlobalStore } from "@/stores/GlobalStore";
 import { usePlotStore } from "@/stores/PlotStore";
 import { useZarrStore } from "@/stores/ZarrStore";
@@ -80,19 +81,22 @@ export const LayerBar: React.FC = () => {
       }))
     );
 
-  const { ndSlices, axisMapping, ReFetch, setNdSlices } = useZarrStore(
+  const { ndSlices, axisMapping, isSilentFetching, triggerSilentReFetch, setNdSlices } = useZarrStore(
     useShallow((s) => ({
       ndSlices: s.ndSlices,
       axisMapping: s.axisMapping,
-      ReFetch: s.ReFetch,
+      isSilentFetching: s.isSilentFetching,
+      triggerSilentReFetch: s.triggerSilentReFetch,
       setNdSlices: s.setNdSlices,
     }))
   );
 
   const { zIdx } = useAxisIndices();
-  const [fps] = useState(6);
+  const [fps, setFps] = useState(4);
+  const [playingCollapsedDim, setPlayingCollapsedDim] = useState<number | null>(null);
   const [scrubMap, setScrubMap] = useState<Record<number, number | null>>({});
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const mfTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stepRef = useRef(0);
 
   // Active loaded 3D Z axis (instant GPU switching on Flat/Sphere)
@@ -211,8 +215,6 @@ export const LayerBar: React.FC = () => {
     };
   }, [animate, hasZLayers, maxZIdx, fps, setAnimProg]);
 
-  if (!visible) return null;
-
   const setZIdx = (idx: number) => {
     const clamped = Math.max(0, Math.min(maxZIdx, idx));
     stepRef.current = clamped;
@@ -220,7 +222,7 @@ export const LayerBar: React.FC = () => {
     invalidate();
   };
 
-  const setCollapsedStep = (dimIdx: number, nextIdx: number, length: number) => {
+  const setCollapsedStep = (dimIdx: number, nextIdx: number, length: number, stopPlayback = true) => {
     const clamped = Math.max(0, Math.min(length - 1, nextIdx));
     const meta = (zMeta as any[])?.find((m) => m?.name === variable);
     const fullShape: number[] = Array.isArray(meta?.shape) ? meta.shape : [];
@@ -232,10 +234,45 @@ export const LayerBar: React.FC = () => {
       return [0, fullShape[i] ?? 1];
     });
     nextSlices[dimIdx] = [clamped, clamped + 1];
-    setAnimate(false);
+    if (stopPlayback) {
+      setAnimate(false);
+      setPlayingCollapsedDim(null);
+    }
     setNdSlices(nextSlices);
-    ReFetch();
+    // Seamless in-place update: preserves OMZ valueRange clipping, camera, depth layer, colorbar & crop!
+    triggerSilentReFetch();
   };
+
+  // Sequential async playback loop for multi-file merged time (works in Flat, Sphere & Volume!)
+  // Waits for each GPU upload to finish before advancing so requests never pile up.
+  useEffect(() => {
+    if (playingCollapsedDim === null) {
+      if (mfTimerRef.current) {
+        clearTimeout(mfTimerRef.current);
+        mfTimerRef.current = null;
+      }
+      return;
+    }
+    if (isSilentFetching) return;
+    const dim = collapsedDims.find((d) => d.dimIdx === playingCollapsedDim);
+    if (!dim || dim.length <= 1) {
+      setPlayingCollapsedDim(null);
+      return;
+    }
+    const delayMs = Math.max(120, Math.round(1000 / Math.max(1, fps)));
+    mfTimerRef.current = setTimeout(() => {
+      const next = (dim.curIdx + 1) % dim.length;
+      setCollapsedStep(dim.dimIdx, next, dim.length, false);
+    }, delayMs);
+    return () => {
+      if (mfTimerRef.current) {
+        clearTimeout(mfTimerRef.current);
+        mfTimerRef.current = null;
+      }
+    };
+  }, [playingCollapsedDim, isSilentFetching, collapsedDims, fps]);
+
+  if (!visible) return null;
 
   const zLabel = formatStepLabel(zValues[curZIdx], zDimUnit, isZTime, isZDepth, curZIdx);
   const zKindText = isZTime ? (zh ? "时间" : "Time") : isZDepth ? (zh ? "深度" : "Depth") : zDimName || (zh ? "层" : "Layer");
@@ -341,9 +378,21 @@ export const LayerBar: React.FC = () => {
                 onClick={() => setCollapsedStep(d.dimIdx, d.curIdx - 1, d.length)}
                 disabled={d.curIdx <= 0}
                 className="size-6 rounded-full inline-flex items-center justify-center hover:bg-muted disabled:opacity-35 cursor-pointer transition-colors"
-                title={zh ? "上一步（懒加载）" : "Previous step"}
+                title={zh ? "上一步（无缝切换）" : "Previous step"}
               >
                 <ChevronLeft className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlayingCollapsedDim((cur) => (cur === d.dimIdx ? null : d.dimIdx))}
+                className="size-6 rounded-full inline-flex items-center justify-center bg-primary/15 hover:bg-primary/25 text-primary cursor-pointer transition-colors"
+                title={
+                  playingCollapsedDim === d.dimIdx
+                    ? (zh ? "暂停多文件时间播放" : "Pause time playback")
+                    : (zh ? "按时间播放（保留当前深度层 / 体渲染 OMZ 裁剪）" : "Play across merged time (preserves depth & OMZ clip)")
+                }
+              >
+                {playingCollapsedDim === d.dimIdx ? <Pause className="size-3" /> : <Play className="size-3 translate-x-[0.5px]" />}
               </button>
               {useSlider ? (
                 <>
@@ -397,6 +446,40 @@ export const LayerBar: React.FC = () => {
           </React.Fragment>
         );
       })}
+
+      {/* Unified playback speed settings popover (replaces redundant right-rail PlayButton) */}
+      <span className="h-4 w-px bg-border/70 shrink-0" />
+      <Popover>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="size-6 rounded-full inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/70 cursor-pointer transition-colors shrink-0"
+            title={zh ? "播放速度设置" : "Playback speed"}
+          >
+            <Settings2 className="size-3.5" />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent side="top" align="end" sideOffset={8} className="w-[180px] p-2.5 text-[11px] space-y-2 rounded-xl border border-border bg-popover shadow-xl z-[70]">
+          <div className="flex items-center justify-between font-medium">
+            <span>{zh ? "播放帧率" : "Speed (FPS)"}</span>
+            <span className="font-mono text-primary">{fps} fps</span>
+          </div>
+          <div className="grid grid-cols-5 gap-1">
+            {[1, 2, 4, 6, 10].map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setFps(v)}
+                className={`h-6 rounded font-mono text-[10.5px] cursor-pointer transition-colors ${
+                  fps === v ? "bg-primary text-primary-foreground" : "bg-muted/60 hover:bg-muted text-foreground"
+                }`}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+        </PopoverContent>
+      </Popover>
     </div>
   );
 };
