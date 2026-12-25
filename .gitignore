@@ -104,3 +104,6 @@ desktop/dist/
 *.pyc
 # Upstream GitHub Actions workflows (excluded to avoid OAuth workflow scope & broken upstream CI)
 .github/workflows/
+
+# Built standalone PyInstaller backend binaries (>= 50 MB)
+desktop/backend/bin/

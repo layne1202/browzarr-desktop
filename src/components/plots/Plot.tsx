@@ -19,6 +19,12 @@ import { PointProbe } from '@/components/elements/PointProbe';
 import { OceanAnalysisPanel } from '@/components/elements/OceanAnalysisPanel';
 import { MetadataModal } from '@/components/elements/MetadataModal';
 import { DiffModal } from '@/components/elements/DiffModal';
+import { CommandPalette } from '@/components/elements/CommandPalette';
+import { ArrayGridModal } from '@/components/elements/ArrayGridModal';
+import { SplitCompareModal } from '@/components/elements/SplitCompareModal';
+import { PythonExportModal } from '@/components/elements/PythonExportModal';
+import { VectorPanel } from '@/components/elements/VectorPanel';
+import { VectorOverlay } from '@/components/plots/VectorOverlay';
 import { TransectLineOverlay } from '@/components/plots/TransectLineOverlay';
 import { createDataTexture as reloadDataTex } from '@/gpu/textures';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
@@ -31,6 +37,16 @@ import { useT } from '@/lib/i18n';
 import { getSeriesAxisCapability } from '@/lib/axisOrientation';
 
 import { DEFAULT_NATIVE_CRS, lonToSphereDir } from '@/data/geo/projectionPresets';
+
+const SliceDragBadge = () => {
+  const lbl = usePlotStore(s => s.sliceDragLabel);
+  if (!lbl) return null;
+  return (
+    <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[75] px-3 py-1 rounded-full bg-popover text-popover-foreground border border-primary/40 shadow-lg text-xs font-mono tabular-nums">
+      {lbl}
+    </div>
+  );
+};
 
 const TransectNotice = () =>{
   const { t } = useT()
@@ -522,6 +538,12 @@ const Plot = () => {
       <OceanAnalysisPanel />
       <MetadataModal />
       <DiffModal />
+      <CommandPalette />
+      <ArrayGridModal />
+      <SplitCompareModal />
+      <PythonExportModal />
+      <VectorPanel />
+      <SliceDragBadge />
       <Canvas id='main-canvas' camera={{ position: isFlat ? [0,0,5] : plotType === 'sphere' ? [0, 0, 2.68] : [-4.5, 3, 4.5], fov: 50 }}
         flat
         linear
@@ -545,6 +567,7 @@ const Plot = () => {
         <KeyFramePreviewer/>
         {show && <CountryBorders/>}
         {show && <TransectLineOverlay />}
+        {show && <VectorOverlay />}
         <ExportCanvas show={show}/>
         {show && <AxisLines />}
         {plotType == "volume" && show && 

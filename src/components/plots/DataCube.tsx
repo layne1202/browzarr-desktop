@@ -12,7 +12,7 @@ import { buildTransferLUT } from '@/gpu/tsl/utils/volumeHelpers';
 import { sampleColormap } from '@/gpu/textures/colormap';
 import { ColumnMeshes } from './TransectMeshes';
 import { IsosurfaceMesh } from './IsosurfaceMesh';
-import { invalidate } from '@react-three/fiber';
+import { invalidate, useThree } from '@react-three/fiber';
 import { useAxisIndices, useDimAxis } from '@/hooks';
 import { detectVolumeAxisLayout, shouldFlipDepthZ } from '@/lib/axisOrientation';
 
@@ -37,20 +37,60 @@ const SliceOutline = ({ width, height, color }: { width: number; height: number;
 	return <primitive object={lineObj} />;
 };
 
+const HoverCrosshairDot = ({
+	axis,
+	width,
+	height,
+	flipDepthZ,
+}: {
+	axis: 'x' | 'y' | 'z';
+	width: number;
+	height: number;
+	flipDepthZ: boolean;
+}) => {
+	const hoverCoord = usePlotStore(s => s.hoverCoord);
+	const geo = useMemo(() => new THREE.SphereGeometry(Math.max(width, height) * 0.014, 14, 14), [width, height]);
+	const mat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#fef08a', depthTest: false, transparent: true, opacity: 0.95 }), []);
+	useEffect(() => () => { geo.dispose(); mat.dispose(); }, [geo, mat]);
+	if (!hoverCoord || hoverCoord.axis !== axis) return null;
+	let lx = 0, ly = 0;
+	if (axis === 'y') {
+		lx = ((hoverCoord.fracX ?? 0.5) - 0.5) * width;
+		const zf = hoverCoord.fracZ ?? 0.5;
+		ly = ((flipDepthZ ? 1 - zf : zf) - 0.5) * height;
+	} else if (axis === 'x') {
+		const zf = hoverCoord.fracZ ?? 0.5;
+		lx = ((flipDepthZ ? 1 - zf : zf) - 0.5) * width;
+		ly = ((hoverCoord.fracY ?? 0.5) - 0.5) * height;
+	} else {
+		lx = ((hoverCoord.fracX ?? 0.5) - 0.5) * width;
+		ly = ((hoverCoord.fracY ?? 0.5) - 0.5) * height;
+	}
+	return <mesh position={[lx, ly, 0]} geometry={geo} material={mat} renderOrder={10} />;
+};
+
 const OrthoSlicePlane = ({
 	axis,
 	pos,
 	shape,
 	flipDepthZ,
+	isDepthLayout,
 }: {
 	axis: 'x' | 'y' | 'z';
 	pos: number;
 	shape: THREE.Vector3;
 	flipDepthZ: boolean;
+	isDepthLayout: boolean;
 }) => {
-	const { interpPixels, colorScale } = usePlotStore(useShallow(s => ({
-		interpPixels: s.interpPixels, colorScale: s.colorScale
+	const { interpPixels, colorScale, setSliceXPos, setSliceYPos, setSliceZPos, setSliceDragLabel } = usePlotStore(useShallow(s => ({
+		interpPixels: s.interpPixels, colorScale: s.colorScale,
+		setSliceXPos: s.setSliceXPos, setSliceYPos: s.setSliceYPos, setSliceZPos: s.setSliceZPos, setSliceDragLabel: s.setSliceDragLabel,
 	})));
+	const { xArray, yArray, zArray } = useDimAxis();
+	const { dimNames } = useGlobalStore(useShallow(s => ({ dimNames: s.dimNames })));
+	const { xIdx, yIdx, zIdx } = useAxisIndices();
+	const { gl, camera } = useThree();
+	const draggingRef = useRef<{ startScreen: number; startPos: number } | null>(null);
 	const { material, sliceOffset } = useMemo(
 		() => createOrthoSliceMaterial(axis),
 		[axis, interpPixels, colorScale]
@@ -68,6 +108,9 @@ const OrthoSlicePlane = ({
 	}, [axis, pos, shape.x, shape.y, shape.z, flipDepthZ]);
 
 	const geo = useMemo(() => new THREE.PlaneGeometry(w, h), [w, h]);
+	const handleGeo = useMemo(() => new THREE.BoxGeometry(Math.max(w * 0.16, 0.18), Math.max(h * 0.035, 0.06), 0.05), [w, h]);
+	const handleMat = useMemo(() => new THREE.MeshBasicMaterial({ color: frameColor, transparent: true, opacity: 0.85, depthWrite: false }), [frameColor]);
+
 	useEffect(() => {
 		sliceOffset.value = Math.max(0, Math.min(1, pos));
 		invalidate();
@@ -75,11 +118,70 @@ const OrthoSlicePlane = ({
 
 	useEffect(() => () => { material.dispose(); }, [material]);
 	useEffect(() => () => { geo.dispose(); }, [geo]);
+	useEffect(() => () => { handleGeo.dispose(); handleMat.dispose(); }, [handleGeo, handleMat]);
+
+	// Direct 3D Slice Gizmo drag handler (projects axis direction onto screen space)
+	const startGizmoDrag = (e: any) => {
+		e.stopPropagation();
+		const ev = e.nativeEvent as PointerEvent;
+		const dom = gl.domElement;
+		const controls = (camera as any)?.userData?.controls;
+		if (controls) controls.enabled = false;
+		document.body.style.cursor = 'grabbing';
+		const isZScreen = axis === 'z' && isDepthLayout;
+		const startScreen = isZScreen ? ev.clientY : ev.clientX;
+		const startPos = pos;
+		draggingRef.current = { startScreen, startPos };
+
+		const formatBadge = (p: number) => {
+			const arr = axis === 'x' ? xArray : axis === 'y' ? yArray : zArray;
+			const nm = axis === 'x' ? dimNames[xIdx] : axis === 'y' ? dimNames[yIdx] : dimNames[zIdx];
+			const idx = arr && arr.length > 0 ? Math.max(0, Math.min(arr.length - 1, Math.round(p * (arr.length - 1)))) : 0;
+			const val = arr?.[idx];
+			return `${nm ?? axis.toUpperCase()}: ${Number.isFinite(val) ? Number(val).toFixed(1) : idx}`;
+		};
+		setSliceDragLabel(formatBadge(startPos));
+
+		const onMove = (me: PointerEvent) => {
+			if (!draggingRef.current) return;
+			const cur = isZScreen ? me.clientY : me.clientX;
+			const deltaPx = cur - draggingRef.current.startScreen;
+			const spanPx = Math.max(240, (isZScreen ? dom.clientHeight : dom.clientWidth) * 0.42);
+			const dirSign = isZScreen ? (flipDepthZ ? 1 : -1) : 1;
+			const next = Math.max(0, Math.min(1, draggingRef.current.startPos + (deltaPx * dirSign) / spanPx));
+			if (axis === 'x') setSliceXPos(next);
+			else if (axis === 'y') setSliceYPos(next);
+			else setSliceZPos(next);
+			setSliceDragLabel(formatBadge(next));
+			invalidate();
+		};
+		const onUp = () => {
+			draggingRef.current = null;
+			if (controls) controls.enabled = true;
+			document.body.style.cursor = '';
+			setSliceDragLabel(null);
+			window.removeEventListener('pointermove', onMove);
+			window.removeEventListener('pointerup', onUp);
+		};
+		window.addEventListener('pointermove', onMove);
+		window.addEventListener('pointerup', onUp);
+	};
 
 	return (
 		<group position={position} rotation={rotation}>
 			<mesh geometry={geo} material={material} renderOrder={2} />
 			<SliceOutline width={w} height={h} color={frameColor} />
+			<HoverCrosshairDot axis={axis} width={w} height={h} flipDepthZ={flipDepthZ} />
+			{/* Interactive 3D slice drag handle on top edge */}
+			<mesh
+				position={[0, h / 2, 0]}
+				geometry={handleGeo}
+				material={handleMat}
+				renderOrder={4}
+				onPointerDown={startGizmoDrag}
+				onPointerOver={() => { document.body.style.cursor = 'grab'; }}
+				onPointerOut={() => { if (!draggingRef.current) document.body.style.cursor = ''; }}
+			/>
 		</group>
 	);
 };
@@ -158,9 +260,9 @@ export const DataCube = () => {
 			<UVCube />
 			<group scale={[1, flipY ? -1 : 1, 1]}>
 				{vShowVolume && <mesh geometry={geometry} material={shaderMaterial} />}
-				{showSliceX && <OrthoSlicePlane axis="x" pos={sliceXPos} shape={shape} flipDepthZ={flipDepthZ} />}
-				{showSliceY && <OrthoSlicePlane axis="y" pos={sliceYPos} shape={shape} flipDepthZ={flipDepthZ} />}
-				{showSliceZ && <OrthoSlicePlane axis="z" pos={sliceZPos} shape={shape} flipDepthZ={flipDepthZ} />}
+				{showSliceX && <OrthoSlicePlane axis="x" pos={sliceXPos} shape={shape} flipDepthZ={flipDepthZ} isDepthLayout={isDepthLayout} />}
+				{showSliceY && <OrthoSlicePlane axis="y" pos={sliceYPos} shape={shape} flipDepthZ={flipDepthZ} isDepthLayout={isDepthLayout} />}
+				{showSliceZ && <OrthoSlicePlane axis="z" pos={sliceZPos} shape={shape} flipDepthZ={flipDepthZ} isDepthLayout={isDepthLayout} />}
 				<IsosurfaceMesh flipDepthZ={flipDepthZ} flipY={flipY} />
 			</group>
 		</group>

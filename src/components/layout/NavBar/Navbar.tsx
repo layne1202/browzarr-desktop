@@ -8,7 +8,7 @@ import {
 } from "@/components/ui";
 import "../css/Navbar.css";
 import { useRef, useState } from "react";
-import { RotateCcw, Info, GitCompareArrows, Activity } from "lucide-react";
+import { RotateCcw, Info, GitCompareArrows, Activity, Table2, Columns2, FileCode2, Wind, Command } from "lucide-react";
 import { RiCloseLargeLine, RiMenu2Line } from "react-icons/ri";
 import { useShallow } from "zustand/shallow";
 import { Button, AxisBars } from "@/components/ui";
@@ -31,7 +31,7 @@ const Navbar = React.memo(function Navbar() {
 		})),
 	);
 
-	const { resetCamera, useOrtho, plotType, showCrossSection, crossSectionAxis, showOceanPanel, setResetCamera, setUseOrtho, setPlotType, setShowCrossSection, selectCrossSectionAxis, closeCrossSection, setShowMetaModal, setShowDiffModal, setShowOceanPanel } = usePlotStore(
+	const { resetCamera, useOrtho, plotType, showCrossSection, crossSectionAxis, showOceanPanel, showVectorOverlay, setResetCamera, setUseOrtho, setPlotType, setShowCrossSection, selectCrossSectionAxis, closeCrossSection, setShowMetaModal, setShowDiffModal, setShowOceanPanel, setShowArrayGrid, setShowSplitCompare, setShowPythonExportModal, setShowVectorOverlay, setShowCommandPalette } = usePlotStore(
 		useShallow(state => ({
 			resetCamera: state.resetCamera,
 			useOrtho: state.useOrtho,
@@ -39,6 +39,7 @@ const Navbar = React.memo(function Navbar() {
 			showCrossSection: state.showCrossSection,
 			crossSectionAxis: state.crossSectionAxis,
 			showOceanPanel: state.showOceanPanel,
+			showVectorOverlay: state.showVectorOverlay,
 			setResetCamera: state.setResetCamera,
 			setUseOrtho: state.setUseOrtho,
 			setPlotType: state.setPlotType,
@@ -48,6 +49,11 @@ const Navbar = React.memo(function Navbar() {
 			setShowMetaModal: state.setShowMetaModal,
 			setShowDiffModal: state.setShowDiffModal,
 			setShowOceanPanel: state.setShowOceanPanel,
+			setShowArrayGrid: state.setShowArrayGrid,
+			setShowSplitCompare: state.setShowSplitCompare,
+			setShowPythonExportModal: state.setShowPythonExportModal,
+			setShowVectorOverlay: state.setShowVectorOverlay,
+			setShowCommandPalette: state.setShowCommandPalette,
 		})),
 	);
 
@@ -174,8 +180,33 @@ const Navbar = React.memo(function Navbar() {
 									<GitCompareArrows className="size-5" />
 								</Button>
 							</QuickTip>
+							<QuickTip message={t.plot === '绘图' ? '原始数组表格视图（Panoply Array Grid）' : 'Array Grid View'}>
+								<Button variant="ghost" size="icon" className="size-10 cursor-pointer" onClick={() => setShowArrayGrid(true)}>
+									<Table2 className="size-5" />
+								</Button>
+							</QuickTip>
+							<QuickTip message={t.plot === '绘图' ? '分屏并排同步对比' : 'Split-View Compare'}>
+								<Button variant="ghost" size="icon" className="size-10 cursor-pointer" onClick={() => setShowSplitCompare(true)}>
+									<Columns2 className="size-5" />
+								</Button>
+							</QuickTip>
+							<QuickTip message={t.plot === '绘图' ? '矢量场叠加（Arrows / 流线）' : 'Vector / Streamline Overlay'}>
+								<Button variant="ghost" size="icon" className="size-10 cursor-pointer" onClick={() => setShowVectorOverlay(!showVectorOverlay)}>
+									<Wind className="size-5" style={{ color: showVectorOverlay ? "#38bdf8" : "var(--text-plot)" }} />
+								</Button>
+							</QuickTip>
+							<QuickTip message={t.plot === '绘图' ? '导出可复现 Python 绘图脚本' : 'Export Python Script'}>
+								<Button variant="ghost" size="icon" className="size-10 cursor-pointer" onClick={() => setShowPythonExportModal(true)}>
+									<FileCode2 className="size-5" />
+								</Button>
+							</QuickTip>
 						</>
 					)}
+					<QuickTip message={t.plot === '绘图' ? '命令面板 (Ctrl+K)' : 'Command Palette (Ctrl+K)'}>
+						<Button variant="ghost" size="icon" className="size-10 cursor-pointer" onClick={() => setShowCommandPalette(true)}>
+							<Command className="size-4" />
+						</Button>
+					</QuickTip>
 					<ExportImageSettings />
 					<ParameterExport />
 					<PerformanceMode />

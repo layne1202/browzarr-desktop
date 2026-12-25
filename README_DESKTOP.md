@@ -1,37 +1,63 @@
-# Browzarr Desktop
+# Browzarr Desktop v0.10.0
 
-Desktop-ready fork of [EarthyScience/Browzarr](https://github.com/EarthyScience/Browzarr) tailored for oceanography & atmospheric science NetCDF workflows on Windows (Electron + native Python `netCDF4` backend).
+Desktop-ready fork of [EarthyScience/Browzarr](https://github.com/EarthyScience/Browzarr) tailored for oceanography & atmospheric science NetCDF workflows on Windows and macOS (Electron + standalone PyInstaller `netCDF4`/`cftime` backend).
 
 ## Key Additions over Upstream Browzarr
 
-- **Native Desktop Shell (`desktop/`)**: Electron app (`desktop/main.js`, `desktop/preload.js`) paired with a local Python `netCDF4` HTTP slicer (`desktop/backend/nc_server.py`) for fast local `.nc` file loading without browser WASM upload bottlenecks.
-- **Full Chinese / English Localization (`src/lib/i18n.ts`)**: Accurate scientific oceanography & atmospheric terminology across panels and tooltips.
-- **Map Projections & Antimeridian Seam Handling**:
-  - Scientific projection presets (`Robinson`, `Equal Earth`, `Mollweide`, `Plate Carrée`, `Mercator`, `Miller`, `Sinusoidal`, `Behrmann`, `Van der Grinten`, Arctic/Antarctic `LAEA` & `Stereographic`) defaulting to Pacific-centered **`-150°` (`150°W`)**.
-  - Periodic longitude wrap + `NearestFilter` on reprojection UV lookup textures (eliminates the `0°` meridian vertical stripe on global FlatMaps).
-  - Default-on GPU-only **`180° Seam Smooth`** toggle (`±0.5°` – `±5.0°`, default `±2.0°`) that visually smooths antimeridian stitching ridges without modifying raw NetCDF files or affecting probe/section/analytics values.
-- **3D Volume, Depth Interpolation & Cross-Sections (`CrossSectionPanel.tsx`, `IsosurfaceMesh.tsx`, `TransectLineOverlay.tsx`)**:
-  - Canonical axis orientation (`X = lon`, `Y = lat/time`, `Z = depth/lat`), GPU NaN-safe vertical depth interpolation (`Raw / Linear / PCHIP`, disabled on time axes), 3D Surface Nets isosurface overlay, linked orthogonal slices (`X / Y / Z`), and great-circle `A → B` transects on both Sphere and FlatMap.
-  - Adaptive **Contour Engine**: automatically computes nice intervals from the active slice range (or custom step / custom threshold list), anchors `0`, renders dashed negative contours and anti-collision halo labels.
-- **Ocean Analytics Workbench (`OceanAnalysisPanel.tsx`)**:
-  - Fay & McKinley (2014) ocean basin masking (with Pacific/Atlantic equator split), area-weighted depth profiles or time series with CSV export, climatology / anomaly / seasonal means / OLS trend maps (automatically disabled on single-timestep depth datasets), and interactive QC histogram range clipping.
-- **Inspection & Export Polish**:
-  - Point probe (auto-adapts for non-geographic profile archives like GTSPP), dual-file comparison modal (`A − B`, `B − A`, `%`, mean with auto `balance` diverging palette), NetCDF file-structure modal (`netCDF4`-style copy/download), publication-grade PNG/SVG exporter, full reset (`R`, including picked `timeSeries` lines), keyboard shortcuts, and persisted visualization preferences.
+- **Zero-Dependency Native Desktop Shell (`desktop/`)**:
+  - Electron app (`desktop/main.js`, `desktop/preload.js`) + standalone PyInstaller-bundled backend (`desktop/build_backend.py` → `nc_server.exe` / `nc_server`) so end users do **not** need Python, Anaconda, `netCDF4`, or `numpy` installed.
+  - Ephemeral dynamic ports (`--port 0`, `allow_reuse_address = False`) eliminating multi-instance `403 Forbidden` collisions.
+  - **Multi-file virtual time-series merge** (`/api/nc/open_multi`, `open_mfdataset`-style lazy stitching along time).
+  - **`cftime` CF calendars** (`standard`, `proleptic_gregorian`, `360_day`, `noleap`, `365_day`, `all_leap`).
+  - **Curvilinear / unstructured / sigma-coordinate detection** with clear UI advisories and VRAM recommended-coarsening guardrails.
+- **Display-Layer Physical Unit Conversion (`src/lib/unitConversion.ts`)**:
+  - Non-destructive `K ↔ °C`, `°C ↔ °F`, `Pa ↔ hPa ↔ dbar`, `m/s ↔ cm/s ↔ km/h`, `mol/m³ ↔ µmol/kg` (configurable seawater density `ρ`), `µmol/kg → mL/L (O₂)`, `kg m⁻² s⁻¹ → mm/day`, `PSU → g/kg`, plus custom `a·x + b`.
+- **Ocean Analytics & T-S Diagram (`OceanAnalysisPanel.tsx`, `TSDiagramView.tsx`, `src/lib/seawater.ts`)**:
+  - Fay & McKinley (2014) ocean basin masking (Pacific/Atlantic equator split), area-weighted depth profiles / time series, climatology / anomaly / seasonal means / OLS trends, QC histogram.
+  - Interactive **T-S Diagram** with UNESCO **EOS-80** $\sigma_\theta$ isopycnals, **MLD** (`ΔT=0.2°C` & `Δσθ=0.03`), thermocline depth, and trapezoidal vertical column integral `∫X dz`.
+- **Panoply-Inspired Workflows**:
+  - **Array Grid View** (`ArrayGridModal.tsx`): exact matrix table with coordinate headers, min/max/NaN highlighting, and page CSV export.
+  - **Split-View Comparison** (`SplitCompareModal.tsx`): side-by-side synchronized slices with locked/independent colorbars, crosshair sync, and `B − A` diff panel.
+  - **Region BBox Crop & Custom Gridlines**: editable `[lonMin, lonMax, latMin, latMax]` and `5°–60°` graticule spacing.
+  - **Reproducible Python Script Export** (`PythonExportModal.tsx`): generates clean `xarray + matplotlib + cartopy` scripts synced with active projection, bbox, colormap, and unit conversion.
+- **Designer Interactions**:
+  - **Command Palette (`Ctrl+K`)** (`CommandPalette.tsx`) for instant navigation (`pac`, `K->C`, `ts`, `grid`, `split`, `py`, `vec`, `iso`, `pchip`, `save`).
+  - **3-View Hover Crosshair Sync** (2D Cross-Section ↔ glowing 3D slice dot inside `DataCube`).
+  - **3D Slice Frame Direct Drag Gizmo** with live floating coordinate badge.
+  - **Semantic Colormap Advisor & CVD-Safe Badges** (`src/lib/colormapAdvisor.ts`).
+  - **Workspace Project Files (`.bzproj`)** (`src/lib/workspaceProject.ts`) & upgraded **WebGPU fallback diagnostics**.
+- **Earlier Additions**: Full Chinese/English localization (`src/lib/i18n.ts`), Pacific-centered `-150°` projection presets, GPU-only `180°` seam smoothing (default ON), 3D Surface Nets isosurface, linked orthogonal slices + `A→B` great-circle transects, adaptive contour engine, NaN-safe GPU `Linear / PCHIP` depth interpolation, dual-file diff modal, NetCDF structure inspector, and publication-grade PNG/SVG export.
 
-## Running & Building
+## Packaging Windows & macOS Installers
 
-### Frontend (`Next.js` static export)
+### 1. Build Standalone NetCDF Backend (Zero-Python for Users)
 ```bash
+cd desktop
+python -m pip install numpy netCDF4 cftime pyinstaller
+npm run build:backend   # creates desktop/backend/bin/nc_server(.exe)
+```
+
+### 2. Build Frontend Static Export
+```bash
+cd ..
 npm install
 npm run build
 ```
 
-### Desktop Shell (`desktop/`)
-```bash
-cd desktop
-npm install
-# Point `electron-builder` or run `npx electron .` with Python + netCDF4 + numpy installed
-```
+### 3. Build Desktop Installers
+- **Windows Dual Versions** (run on Windows):
+  ```bash
+  cd desktop
+  npm install
+  npm run dist:win
+  ```
+  Outputs:
+  - `Browzarr-Setup-0.10.0-x64.exe` — NSIS installer with **custom installation directory**, desktop/Start Menu shortcuts, and `.nc` / `.bzproj` file associations.
+  - `Browzarr-Portable-0.10.0-x64.exe` — Zero-install portable executable.
+- **macOS (`arm64` & `x64` `.dmg` / `.zip`)**:
+  - Run `npm run dist:mac` on macOS (after `npm run build:backend` on macOS), **or** copy `desktop/release-desktop.yml` to `.github/workflows/release-desktop.yml` (requires `workflow` token scope) to build Windows + macOS installers in GitHub Actions.
+
+> **Note on Unsigned Builds**: Without a paid EV/OV code-signing certificate, Windows SmartScreen or macOS Gatekeeper may display an "unverified developer" prompt on first launch.
 
 ## License & Attribution
 

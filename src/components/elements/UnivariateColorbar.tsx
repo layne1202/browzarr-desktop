@@ -11,6 +11,7 @@ import { computePercentiles } from '@/lib/transect';
 import { RxReset } from 'react-icons/rx';
 import { compileShaderExpression, transformedRange } from '@/lib/shaderToJs';
 import { useLanguageStore } from '@/lib/i18n';
+import { applyUnitConversion } from '@/lib/unitConversion';
 
 interface UCBProps {
   width: number;
@@ -32,11 +33,12 @@ export const UnivariateColorbar = ({ width, height, tickCount }: UCBProps) => {
   const { colormap, extendArrows, discreteLevels } = useColormapStore(
     useShallow((s) => ({ colormap: s.colormap, extendArrows: s.extendArrows, discreteLevels: s.discreteLevels }))
   );
-  const { cScale, cOffset, colorScale, setColorScale, setCScale, setCOffset } = usePlotStore(
+  const { cScale, cOffset, colorScale, unitConversion, setColorScale, setCScale, setCOffset } = usePlotStore(
     useShallow((s) => ({
       cScale: s.cScale,
       cOffset: s.cOffset,
       colorScale: s.colorScale,
+      unitConversion: s.unitConversion,
       setColorScale: s.setColorScale,
       setCScale: s.setCScale,
       setCOffset: s.setCOffset,
@@ -60,8 +62,11 @@ export const UnivariateColorbar = ({ width, height, tickCount }: UCBProps) => {
   const range = origMax - origMin;
   const [newMin, setNewMin] = useState(origMin);
   const [newMax, setNewMax] = useState(origMax);
-  const [displayMax, setDisplayMax] = useState(Num2String(origMax * scaleFactor));
-  const [displayMin, setDisplayMin] = useState(Num2String(origMin * scaleFactor));
+  const toDisp = (rawVal: number) => applyUnitConversion(rawVal * scaleFactor, unitConversion);
+  const fromDisp = (dispVal: number) =>
+    ((dispVal - unitConversion.offset) / (unitConversion.scale || 1)) / scaleFactor;
+  const [displayMax, setDisplayMax] = useState(Num2String(toDisp(origMax)));
+  const [displayMin, setDisplayMin] = useState(Num2String(toDisp(origMin)));
   const skipExternalSyncRef = useRef(false);
 
   const applyRange = (minVal: number, maxVal: number) => {
@@ -69,8 +74,8 @@ export const UnivariateColorbar = ({ width, height, tickCount }: UCBProps) => {
     skipExternalSyncRef.current = true;
     setNewMin(minVal);
     setNewMax(maxVal);
-    setDisplayMin(Num2String(minVal * scaleFactor));
-    setDisplayMax(Num2String(maxVal * scaleFactor));
+    setDisplayMin(Num2String(toDisp(minVal)));
+    setDisplayMax(Num2String(toDisp(maxVal)));
   };
 
   // Mouse move handler
@@ -149,11 +154,11 @@ export const UnivariateColorbar = ({ width, height, tickCount }: UCBProps) => {
   }, [transferFunc]);
 
   useEffect(() => {
-    setDisplayMin(Num2String(origMin * scaleFactor));
-    setDisplayMax(Num2String(origMax * scaleFactor));
+    setDisplayMin(Num2String(toDisp(origMin)));
+    setDisplayMax(Num2String(toDisp(origMax)));
     setNewMin(origMin);
     setNewMax(origMax);
-  }, [origMax, origMin, scaleFactor]);
+  }, [origMax, origMin, scaleFactor, unitConversion]);
 
   const colors = useMemo(() => {
     const sourceData = colormap.source.data;
@@ -220,20 +225,20 @@ export const UnivariateColorbar = ({ width, height, tickCount }: UCBProps) => {
   };
 
   const commitMin = (valStr: string) => {
-    const parsed = parseFloat(valStr) / scaleFactor;
+    const parsed = fromDisp(parseFloat(valStr));
     if (Number.isFinite(parsed) && parsed < newMax) {
       applyRange(parsed, newMax);
     } else {
-      setDisplayMin(Num2String(newMin * scaleFactor));
+      setDisplayMin(Num2String(toDisp(newMin)));
     }
   };
 
   const commitMax = (valStr: string) => {
-    const parsed = parseFloat(valStr) / scaleFactor;
+    const parsed = fromDisp(parseFloat(valStr));
     if (Number.isFinite(parsed) && parsed > newMin) {
       applyRange(newMin, parsed);
     } else {
-      setDisplayMax(Num2String(newMax * scaleFactor));
+      setDisplayMax(Num2String(toDisp(newMax)));
     }
   };
 
@@ -276,7 +281,7 @@ export const UnivariateColorbar = ({ width, height, tickCount }: UCBProps) => {
               transform: 'translateX(-50%)',
             }}
           >
-            {Num2String(vals[idx] * scaleFactor)}
+            {Num2String(toDisp(vals[idx]))}
           </p>
         );
       })}

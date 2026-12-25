@@ -813,6 +813,7 @@ export const CrossSectionPanel = () => {
     const cy = ((e.clientY - rect.top) / rect.height) * cssH;
     if (cx < padL || cx > padL + plotW || cy < padT || cy > padT + plotH) {
       setHoverInfo(null);
+      usePlotStore.getState().setHoverCoord(null);
       return;
     }
     const fx = (cx - padL) / plotW;
@@ -833,6 +834,12 @@ export const CrossSectionPanel = () => {
         vLabel: fmtCoordWithUnit(yArray?.[rowIdx], vertUnit),
         val: realVal,
       });
+      usePlotStore.getState().setHoverCoord({
+        axis: "z",
+        fracX: fx,
+        fracY: yAsc ? 1 - fy : fy,
+        fracZ: sliceZPos,
+      });
       return;
     }
     const vf = shouldInvertVert ? fy : 1 - fy;
@@ -847,6 +854,14 @@ export const CrossSectionPanel = () => {
       vLabel: fmtCoordWithUnit(Number(zMetrics.arr[z]), vertUnit),
       val: realVal,
     });
+    if (crossSectionAxis === "y" || crossSectionAxis === "x") {
+      usePlotStore.getState().setHoverCoord({
+        axis: crossSectionAxis,
+        fracX: crossSectionAxis === "y" ? fx : sliceXPos,
+        fracY: crossSectionAxis === "x" ? fx : sliceYPos,
+        fracZ: z / Math.max(1, section.rows - 1),
+      });
+    }
   };
 
   const handleExportPNG = () => {
@@ -1324,7 +1339,7 @@ export const CrossSectionPanel = () => {
           ref={canvasRef}
           className="w-auto max-w-full h-auto max-h-[38vh] rounded-lg border border-border/50 cursor-crosshair block mx-auto"
           onMouseMove={handleMouseMove}
-          onMouseLeave={() => setHoverInfo(null)}
+          onMouseLeave={() => { setHoverInfo(null); usePlotStore.getState().setHoverCoord(null); }}
         />
       )}
 

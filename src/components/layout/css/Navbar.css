@@ -6,7 +6,7 @@
   align-content: center;
   left: 8px;
   right: auto;
-  top: 120px;
+  top: 56px;
   z-index: 10;
   user-select: none;
   background: var(--glass-bg);
@@ -15,9 +15,12 @@
   border-radius: 12px;
   width: fit-content;
   height: auto;
+  max-height: calc(100vh - 116px);
+  overflow-y: auto;
+  overflow-x: visible;
+  scrollbar-width: none;
   padding: 4px;
-  gap: 16px;
-  overflow: visible;
+  gap: 8px;
   /* box-shadow: 0 4px 6px var(--glass-shadow); */
 }
 
@@ -57,7 +60,7 @@
   flex-direction: column;
   align-items: center;
   align-content: center;
-  gap: 12px;
+  gap: 2px;
 }
 
 .nav-dropdown {

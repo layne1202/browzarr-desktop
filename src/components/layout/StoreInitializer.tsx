@@ -5,7 +5,8 @@ import { useGlobalStore } from "@/stores/GlobalStore";
 import { useZarrStore } from '@/stores/ZarrStore';
 import { usePlotStore } from "@/stores/PlotStore";
 import { loadNetCDF, NETCDF_EXT_REGEX } from "@/data/loaders/loadNetCDF";
-import { loadNativeNetCDF, isNativeBackendAvailable } from "@/data/loaders/loadNativeNetCDF";
+import { loadNativeNetCDF, loadMultiNativeNetCDF, isNativeBackendAvailable } from "@/data/loaders/loadNativeNetCDF";
+import { downloadWorkspaceProject, parseWorkspaceProject, serializeWorkspaceProject } from "@/lib/workspaceProject";
 import { initPersistedPrefs } from "@/lib/persistPrefs";
 import { isRemoteStore, toHttps } from "@/data/geo/isRemoteStore";
 import { GetStore } from "@/data/zarr/ZarrLoaderLRU";
@@ -117,18 +118,131 @@ function StoreInitializerInner() {
 	const setInitStore = useGlobalStore(s => s.setInitStore);
 	useEffect(() => {
 		const bridge = typeof window !== "undefined" ? (window as any).browzarrDesktop : undefined;
-		if (!bridge?.onOpenFile) return;
-		const off = bridge.onOpenFile((filePath: string) => {
-			if (filePath && NETCDF_EXT_REGEX.test(filePath)) {
-				loadNativeNetCDF(filePath).then(ok => {
-					if (ok) {
-						useGlobalStore.setState({ variable: undefined, openVariables: true });
-						useZarrStore.getState().ReFetch();
-					}
+		const cleanups: (() => void)[] = [];
+
+		const handleSaveProject = async () => {
+			const ps = usePlotStore.getState();
+			const gs = useGlobalStore.getState();
+			const cm = useColormapStore.getState();
+			const payload = {
+				filePaths: ps.activeFilePaths,
+				variable: gs.variable ?? null,
+				plotType: ps.plotType,
+				destCRS: ps.destCRS,
+				centralLon: ps.centralLon,
+				colormapName: cm.colormapName,
+				flipColormap: cm.flipColormap,
+				valueRange: ps.valueRange,
+				cScale: ps.cScale,
+				cOffset: ps.cOffset,
+				nanColor: ps.nanColor,
+				nanTransparency: ps.nanTransparency,
+				selectedBasinId: ps.selectedBasinId,
+				temporalMode: ps.temporalMode,
+				depthInterpMode: ps.depthInterpMode,
+				showCrossSection: ps.showCrossSection,
+				crossSectionAxis: ps.crossSectionAxis,
+				sliceXPos: ps.sliceXPos,
+				sliceYPos: ps.sliceYPos,
+				sliceZPos: ps.sliceZPos,
+				transectPoints: ps.transectPoints,
+				showIsoSurface: ps.showIsoSurface,
+				isoThreshold: ps.isoThreshold,
+				unitConversionId: ps.unitConversion.id,
+				bbox: ps.exportBbox,
+				gridStepDeg: ps.exportGridStep,
+				smoothSeam180: ps.smoothSeam180,
+				smoothSeamWidthDeg: ps.smoothSeamWidthDeg,
+			};
+			if (bridge?.saveFileDialog) {
+				await bridge.saveFileDialog({
+					title: "保存 Browzarr 工程 (.bzproj)",
+					defaultPath: `${gs.variable || "workspace"}.bzproj`,
+					filters: [{ name: "Browzarr Project", extensions: ["bzproj"] }],
+					content: serializeWorkspaceProject(payload),
 				});
+			} else {
+				downloadWorkspaceProject(payload);
 			}
-		});
-		return () => { if (typeof off === "function") off(); };
+		};
+
+		const applyProject = async (raw: string) => {
+			try {
+				const proj = parseWorkspaceProject(raw);
+				if (proj.filePaths.length > 1 && isNativeBackendAvailable()) {
+					await loadMultiNativeNetCDF(proj.filePaths);
+				} else if (proj.filePaths.length === 1 && isNativeBackendAvailable()) {
+					await loadNativeNetCDF(proj.filePaths[0]);
+				}
+				useColormapStore.getState().setFlipColormap(Boolean(proj.flipColormap));
+				if (proj.colormapName) useColormapStore.getState().setColormapName(proj.colormapName);
+				usePlotStore.setState({
+					plotType: proj.plotType || "sphere",
+					destCRS: proj.destCRS,
+					centralLon: proj.centralLon ?? -150,
+					valueRange: proj.valueRange ?? [0, 1],
+					cScale: proj.cScale ?? 1,
+					cOffset: proj.cOffset ?? 0,
+					nanColor: proj.nanColor ?? "#d8dce2",
+					nanTransparency: proj.nanTransparency ?? 0,
+					selectedBasinId: proj.selectedBasinId ?? 0,
+					showCrossSection: Boolean(proj.showCrossSection),
+					sliceXPos: proj.sliceXPos ?? 0.5,
+					sliceYPos: proj.sliceYPos ?? 0.5,
+					sliceZPos: proj.sliceZPos ?? 0.5,
+					transectPoints: proj.transectPoints ?? [],
+					showIsoSurface: Boolean(proj.showIsoSurface),
+					isoThreshold: proj.isoThreshold ?? 0.5,
+					exportBbox: proj.bbox ?? null,
+					exportGridStep: proj.gridStepDeg ?? 30,
+					smoothSeam180: proj.smoothSeam180 ?? true,
+					smoothSeamWidthDeg: proj.smoothSeamWidthDeg ?? 2,
+				});
+				if (proj.variable) useGlobalStore.setState({ variable: proj.variable });
+				useZarrStore.getState().ReFetch();
+			} catch (err) {
+				console.error("Failed to open .bzproj:", err);
+			}
+		};
+
+		window.addEventListener("browzarr:save-project", handleSaveProject);
+		cleanups.push(() => window.removeEventListener("browzarr:save-project", handleSaveProject));
+
+		if (bridge?.onOpenFile) {
+			const off = bridge.onOpenFile((filePath: string) => {
+				if (filePath && NETCDF_EXT_REGEX.test(filePath)) {
+					loadNativeNetCDF(filePath).then(ok => {
+						if (ok) {
+							useGlobalStore.setState({ variable: undefined, openVariables: true });
+							useZarrStore.getState().ReFetch();
+						}
+					});
+				}
+			});
+			if (typeof off === "function") cleanups.push(off);
+		}
+		if (bridge?.onOpenMultiFiles) {
+			const offM = bridge.onOpenMultiFiles((paths: string[]) => {
+				if (Array.isArray(paths) && paths.length > 0) {
+					loadMultiNativeNetCDF(paths).then(ok => {
+						if (ok) {
+							useGlobalStore.setState({ variable: undefined, openVariables: true });
+							useZarrStore.getState().ReFetch();
+						}
+					});
+				}
+			});
+			if (typeof offM === "function") cleanups.push(offM);
+		}
+		if (bridge?.onOpenProject) {
+			const offP = bridge.onOpenProject((content: string) => { applyProject(content); });
+			if (typeof offP === "function") cleanups.push(offP);
+		}
+		if (bridge?.onTriggerSaveProject) {
+			const offS = bridge.onTriggerSaveProject(() => { handleSaveProject(); });
+			if (typeof offS === "function") cleanups.push(offS);
+		}
+		return () => { cleanups.forEach(fn => fn()); };
 	}, []);
 
 	useEffect(() => {

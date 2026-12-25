@@ -5,14 +5,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const PYTHON_CANDIDATES = [
+  process.env.BROWZARR_PYTHON,
   "E:\\Software\\Anaconda\\python.exe",
-  "python",
-];
+  process.platform === "win32" ? "python" : "python3",
+].filter(Boolean);
 const NC_EXT_RE = /\.(nc|nc3|nc4|netcdf)$/i;
+const BZPROJ_EXT_RE = /\.bzproj$/i;
 const RECENT_FILE = path.join(app.getPath("userData"), "recent-files.json");
 const LOG_FILE = path.join(app.getPath("userData"), "error.log");
 
-// Keep hardware WebGPU acceleration enabled across Windows GPUs
+// Keep hardware WebGPU acceleration enabled across Windows & macOS GPUs
 app.commandLine.appendSwitch("ignore-gpu-blocklist");
 
 function logError(msg) {
@@ -38,9 +40,9 @@ const windows = new Set();
 
 function resolvePython() {
   for (const candidate of PYTHON_CANDIDATES) {
-    if (candidate.includes("\\") && fs.existsSync(candidate)) return candidate;
+    if (path.isAbsolute(candidate) && fs.existsSync(candidate)) return candidate;
   }
-  return "python";
+  return process.platform === "win32" ? "python" : "python3";
 }
 
 function resolveResource(relPath, devFallback) {
@@ -52,12 +54,17 @@ function resolveResource(relPath, devFallback) {
 }
 
 function getBackendPaths() {
-  const outDir = resolveResource("out", path.resolve(__dirname, "..", "Browzarr", "out"));
+  const outDir = resolveResource("out", path.resolve(__dirname, "..", "out"));
+  const binName = process.platform === "win32" ? "nc_server.exe" : "nc_server";
+  const bundledBin = resolveResource(
+    path.join("backend", "bin", binName),
+    path.resolve(__dirname, "backend", "bin", binName)
+  );
   const serverPy = resolveResource(
     path.join("backend", "nc_server.py"),
     path.resolve(__dirname, "backend", "nc_server.py")
   );
-  return { outDir, serverPy };
+  return { outDir, bundledBin, serverPy };
 }
 
 function extractFileArg(argv) {
@@ -94,18 +101,28 @@ function addRecentFile(filePath) {
 
 function startBackend() {
   return new Promise((resolvePromise, rejectPromise) => {
-    const pythonExe = resolvePython();
-    const { outDir, serverPy } = getBackendPaths();
-    if (!fs.existsSync(serverPy)) {
-      rejectPromise(new Error(`Native NetCDF backend not found: ${serverPy}`));
-      return;
-    }
+    const { outDir, bundledBin, serverPy } = getBackendPaths();
     if (!fs.existsSync(outDir)) {
       rejectPromise(new Error(`Browzarr frontend bundle not found: ${outDir}`));
       return;
     }
 
-    const proc = spawn(pythonExe, [serverPy, "--out-dir", outDir, "--port", "3840", "--token", apiToken], {
+    // Prefer standalone PyInstaller binary (zero Python required on user PCs).
+    // Always bind ephemeral port (--port 0) so multiple instances never collide with 403 Forbidden.
+    let cmd;
+    let args;
+    if (fs.existsSync(bundledBin)) {
+      cmd = bundledBin;
+      args = ["--out-dir", outDir, "--port", "0", "--token", apiToken];
+    } else if (fs.existsSync(serverPy)) {
+      cmd = resolvePython();
+      args = [serverPy, "--out-dir", outDir, "--port", "0", "--token", apiToken];
+    } else {
+      rejectPromise(new Error(`Native NetCDF backend not found (checked ${bundledBin} and ${serverPy})`));
+      return;
+    }
+
+    const proc = spawn(cmd, args, {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -120,7 +137,7 @@ function startBackend() {
         settled = true;
         rejectPromise(new Error(`Timed out starting native NetCDF backend.\n${stderrBuf}`));
       }
-    }, 15000);
+    }, 20000);
 
     proc.stdout.on("data", (chunk) => {
       stdoutBuf += chunk.toString("utf8");
@@ -158,34 +175,30 @@ function startBackend() {
 
 function stopBackend() {
   if (!backendProc) return;
-  const proc = backendProc;
-  backendProc = null;
-  if (backendPort) {
-    fetch(`http://127.0.0.1:${backendPort}/api/nc/shutdown`, {
-      method: "POST",
-      headers: { "X-Browzarr-Token": apiToken },
-    }).catch(() => {});
+  try {
+    backendProc.kill();
+  } catch {
+    // ignore
   }
-  setTimeout(() => {
-    try {
-      proc.kill();
-    } catch {
-      // ignore
-    }
-  }, 150);
+  backendProc = null;
 }
 
-function createWindow(filePath = null) {
+function getWindowIcon() {
+  const iconFile = process.platform === "win32" ? "icon.ico" : "icon.png";
+  const candidate = path.resolve(__dirname, "assets", iconFile);
+  return fs.existsSync(candidate) ? candidate : undefined;
+}
+
+function createWindow(initialFile = null) {
   const win = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 900,
-    minHeight: 620,
+    width: 1440,
+    height: 900,
+    minWidth: 960,
+    minHeight: 640,
     show: false,
-    fullscreen: false,
-    title: filePath ? `${path.basename(filePath)} — Browzarr` : "Browzarr Desktop",
-    backgroundColor: "#0c0d10",
-    icon: path.join(__dirname, "assets", "icon.ico"),
+    backgroundColor: "#14161a",
+    title: "Browzarr Desktop",
+    icon: getWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -195,57 +208,93 @@ function createWindow(filePath = null) {
   });
 
   windows.add(win);
-  win.once("ready-to-show", () => {
-    if (!win.isDestroyed()) {
-      win.maximize();
-      win.show();
-    }
-  });
-  // Allow quick Escape to exit fullscreen (F11 toggles fullscreen on/off)
-  win.webContents.on("before-input-event", (_event, input) => {
-    if (input.type === "keyDown" && input.key === "Escape" && win.isFullScreen()) {
-      win.setFullScreen(false);
-      win.maximize();
-    }
-  });
   win.on("closed", () => windows.delete(win));
 
-  // Open external links (docs/GitHub) in system browser instead of inside app
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith("http://127.0.0.1")) return { action: "allow" };
-    shell.openExternal(url);
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url);
+    }
     return { action: "deny" };
   });
 
-  const baseUrl = `http://127.0.0.1:${backendPort}/`;
-  if (filePath && NC_EXT_RE.test(filePath)) {
-    addRecentFile(filePath);
-    win.loadURL(`${baseUrl}?nativeFile=${encodeURIComponent(filePath)}&openVariables=true`);
-  } else {
-    win.loadURL(baseUrl);
-  }
+  const url = `http://127.0.0.1:${backendPort}/`;
+  win.loadURL(url);
+  win.maximize();
+  win.show();
+
+  win.webContents.once("did-finish-load", () => {
+    if (initialFile) {
+      if (BZPROJ_EXT_RE.test(initialFile)) {
+        try {
+          const text = fs.readFileSync(initialFile, "utf8");
+          win.webContents.send("browzarr:open-project", text, initialFile);
+        } catch (err) {
+          logError(`Failed to read project file: ${err}`);
+        }
+      } else {
+        addRecentFile(initialFile);
+        win.webContents.send("browzarr:open-file", initialFile);
+      }
+    }
+  });
+
   return win;
 }
 
-async function promptOpenFile(targetWin) {
-  const parent = targetWin || BrowserWindow.getFocusedWindow() || undefined;
-  const result = await dialog.showOpenDialog(parent, {
-    title: "打开 NetCDF 数据集",
+async function promptOpenFile(win) {
+  const target = win || BrowserWindow.getFocusedWindow() || windows.values().next().value;
+  const res = await dialog.showOpenDialog(target, {
+    title: "打开 NetCDF 文件",
     properties: ["openFile"],
     filters: [
-      { name: "NetCDF 文件 (*.nc, *.nc4, *.nc3, *.netcdf)", extensions: ["nc", "nc4", "nc3", "netcdf"] },
+      { name: "NetCDF 数据文件", extensions: ["nc", "nc3", "nc4", "netcdf"] },
       { name: "所有文件", extensions: ["*"] },
     ],
   });
-  if (result.canceled || !result.filePaths.length) return null;
-  const chosen = result.filePaths[0];
+  if (res.canceled || !res.filePaths.length) return null;
+  const chosen = res.filePaths[0];
   addRecentFile(chosen);
-  if (parent && !parent.isDestroyed()) {
-    parent.webContents.send("browzarr:open-file", chosen);
+  if (target) {
+    target.webContents.send("browzarr:open-file", chosen);
   } else {
     createWindow(chosen);
   }
   return chosen;
+}
+
+async function promptOpenMultiFiles(win) {
+  const target = win || BrowserWindow.getFocusedWindow() || windows.values().next().value;
+  const res = await dialog.showOpenDialog(target, {
+    title: "选择多个 NetCDF 文件（按时间维虚拟合并）",
+    properties: ["openFile", "multiSelections"],
+    filters: [
+      { name: "NetCDF 数据文件", extensions: ["nc", "nc3", "nc4", "netcdf"] },
+      { name: "所有文件", extensions: ["*"] },
+    ],
+  });
+  if (res.canceled || !res.filePaths.length) return null;
+  if (target) {
+    target.webContents.send("browzarr:open-multi", res.filePaths);
+  }
+  return res.filePaths;
+}
+
+async function promptOpenProject(win) {
+  const target = win || BrowserWindow.getFocusedWindow() || windows.values().next().value;
+  const res = await dialog.showOpenDialog(target, {
+    title: "打开 Browzarr 工程文件 (.bzproj)",
+    properties: ["openFile"],
+    filters: [{ name: "Browzarr 工程文件", extensions: ["bzproj", "json"] }],
+  });
+  if (res.canceled || !res.filePaths.length) return null;
+  try {
+    const content = fs.readFileSync(res.filePaths[0], "utf8");
+    if (target) target.webContents.send("browzarr:open-project", content, res.filePaths[0]);
+    return res.filePaths[0];
+  } catch (err) {
+    dialog.showErrorBox("打开工程失败", err instanceof Error ? err.message : String(err));
+    return null;
+  }
 }
 
 function openFileInApp(filePath) {
@@ -254,7 +303,7 @@ function openFileInApp(filePath) {
     pendingFiles.push(filePath);
     return;
   }
-  if (NC_EXT_RE.test(filePath)) {
+  if (NC_EXT_RE.test(filePath) || BZPROJ_EXT_RE.test(filePath)) {
     createWindow(filePath);
   } else {
     createWindow(null);
@@ -294,6 +343,25 @@ function buildAppMenu() {
           click: () => promptOpenFile(),
         },
         {
+          label: "多文件合并时间维(&M)...",
+          accelerator: "CmdOrCtrl+Shift+O",
+          click: () => promptOpenMultiFiles(),
+        },
+        { type: "separator" },
+        {
+          label: "打开工程 (.bzproj)...",
+          click: () => promptOpenProject(),
+        },
+        {
+          label: "保存工程 (.bzproj)...",
+          accelerator: "CmdOrCtrl+S",
+          click: () => {
+            const win = BrowserWindow.getFocusedWindow() || windows.values().next().value;
+            win?.webContents.send("browzarr:trigger-save-project");
+          },
+        },
+        { type: "separator" },
+        {
           label: "新建窗口(&N)",
           accelerator: "CmdOrCtrl+N",
           click: () => createWindow(null),
@@ -305,7 +373,7 @@ function buildAppMenu() {
         { type: "separator" },
         {
           label: "退出(&Q)",
-          accelerator: "Alt+F4",
+          accelerator: process.platform === "darwin" ? "Cmd+Q" : "Alt+F4",
           role: "quit",
         },
       ],
@@ -315,13 +383,13 @@ function buildAppMenu() {
       submenu: [
         { label: "刷新", accelerator: "CmdOrCtrl+R", role: "reload" },
         { label: "强制刷新", accelerator: "CmdOrCtrl+Shift+R", role: "forceReload" },
-        { label: "开发者工具", accelerator: "F12", role: "toggleDevTools" },
+        { label: "开发者工具", accelerator: process.platform === "darwin" ? "Alt+Cmd+I" : "F12", role: "toggleDevTools" },
         { type: "separator" },
         { label: "实际大小", role: "resetZoom" },
         { label: "放大", role: "zoomIn" },
         { label: "缩小", role: "zoomOut" },
         { type: "separator" },
-        { label: "全屏", accelerator: "F11", role: "togglefullscreen" },
+        { label: "全屏", accelerator: process.platform === "darwin" ? "Ctrl+Cmd+F" : "F11", role: "togglefullscreen" },
       ],
     },
     {
@@ -346,13 +414,13 @@ function buildAppMenu() {
             dialog.showMessageBox({
               type: "info",
               title: "关于 Browzarr Desktop",
-              message: "Browzarr Desktop v0.9.0",
+              message: "Browzarr Desktop v0.10.0",
               detail:
                 "合著者 / 桌面版维护：layne1202\n" +
                 "仓库：https://github.com/layne1202/browzarr-desktop\n\n" +
                 "基于原始开源项目 EarthyScience/Browzarr v0.9 (Jeran Poehls, Apache-2.0) " +
-                "与原生 Python netCDF4/HDF5 引擎构建。\n" +
-                "本地 .nc 文件通过原生 C 库直接解码并流式传输二进制切片给 WebGPU 渲染。",
+                "与原生 Python netCDF4/HDF5/cftime 独立后端引擎构建。\n" +
+                "免环境开箱即用，支持 Windows 安装版/便携版与 macOS 构建。",
             });
           },
         },
@@ -374,6 +442,25 @@ ipcMain.handle("browzarr:open-dialog", (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   return promptOpenFile(win);
 });
+ipcMain.handle("browzarr:open-multi-dialog", (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  return promptOpenMultiFiles(win);
+});
+ipcMain.handle("browzarr:open-project-dialog", (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  return promptOpenProject(win);
+});
+ipcMain.handle("browzarr:save-file-dialog", async (event, opts) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const res = await dialog.showSaveDialog(win, {
+    title: opts?.title || "保存文件",
+    defaultPath: opts?.defaultPath || "workspace.bzproj",
+    filters: opts?.filters || [{ name: "All Files", extensions: ["*"] }],
+  });
+  if (res.canceled || !res.filePath) return null;
+  fs.writeFileSync(res.filePath, String(opts?.content ?? ""), "utf8");
+  return res.filePath;
+});
 ipcMain.on("browzarr:set-title", (event, title) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win && !win.isDestroyed()) win.setTitle(title);
@@ -385,9 +472,27 @@ ipcMain.on("browzarr:dropped-file", (event, filePath) => {
     win.webContents.send("browzarr:open-file", filePath);
   }
 });
+ipcMain.on("browzarr:dropped-files", (event, filePaths) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win && !win.isDestroyed() && Array.isArray(filePaths) && filePaths.length > 0) {
+    const valid = filePaths.filter((p) => p && fs.existsSync(p));
+    if (valid.length === 1) {
+      addRecentFile(valid[0]);
+      win.webContents.send("browzarr:open-file", valid[0]);
+    } else if (valid.length > 1) {
+      win.webContents.send("browzarr:open-multi", valid);
+    }
+  }
+});
+
+// macOS Finder double-click support
+app.on("open-file", (event, filePath) => {
+  event.preventDefault();
+  openFileInApp(filePath);
+});
 
 // Single-instance lock: double-clicking another .nc opens a new window in the
-// same process, sharing the single fast Python NetCDF backend.
+// same process, sharing the single fast native NetCDF backend.
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -429,8 +534,14 @@ if (!gotLock) {
   });
 
   app.on("window-all-closed", () => {
-    stopBackend();
-    app.quit();
+    if (process.platform !== "darwin") {
+      stopBackend();
+      app.quit();
+    }
+  });
+
+  app.on("activate", () => {
+    if (windows.size === 0 && backendPort) createWindow(null);
   });
 
   app.on("before-quit", () => {

@@ -1,24 +1,27 @@
 {
   "name": "browzarr-desktop",
-  "version": "0.9.0",
-  "description": "Browzarr Desktop — Native NetCDF4/HDF5 + WebGPU 3D Scientific Dataset Viewer",
+  "version": "0.10.0",
+  "description": "Browzarr Desktop — Native NetCDF4/HDF5 + WebGPU 3D Scientific Dataset Viewer (Co-author: layne1202, based on EarthyScience/Browzarr)",
   "main": "main.js",
-  "author": "Local Build from EarthyScience/Browzarr",
+  "author": "layne1202 (based on EarthyScience/Browzarr)",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win dir"
+    "build:backend": "python build_backend.py",
+    "dist:win:dir": "electron-builder --win dir",
+    "dist:win": "electron-builder --win nsis portable",
+    "dist:mac": "electron-builder --mac dmg zip"
   },
   "build": {
     "appId": "io.browzarr.desktop",
     "productName": "Browzarr",
+    "artifactName": "${productName}-${version}-${os}-${arch}-${target}.${ext}",
     "directories": {
       "output": "dist"
     },
     "files": [
       "main.js",
       "preload.js",
-      "assets/**/*",
-      "backend/**/*"
+      "assets/**/*"
     ],
     "extraResources": [
       {
@@ -28,18 +31,57 @@
       {
         "from": "backend/nc_server.py",
         "to": "backend/nc_server.py"
+      },
+      {
+        "from": "backend/bin",
+        "to": "backend/bin",
+        "filter": ["**/*"]
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["nc", "nc4", "nc3", "netcdf"],
+        "name": "NetCDF Scientific Dataset",
+        "description": "NetCDF Scientific Data File",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["bzproj"],
+        "name": "Browzarr Workspace Project",
+        "description": "Browzarr Desktop Project",
+        "role": "Editor"
       }
     ],
     "win": {
       "icon": "assets/icon.ico",
       "target": [
-        {
-          "target": "dir",
-          "arch": [
-            "x64"
-          ]
-        }
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Browzarr Desktop",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Browzarr-Setup-${version}-x64.exe"
+    },
+    "portable": {
+      "artifactName": "Browzarr-Portable-${version}-x64.exe"
+    },
+    "mac": {
+      "icon": "assets/icon.png",
+      "category": "public.app-category.education",
+      "target": [
+        { "target": "dmg", "arch": ["arm64", "x64"] },
+        { "target": "zip", "arch": ["arm64", "x64"] }
+      ]
+    },
+    "dmg": {
+      "artifactName": "Browzarr-${version}-mac-${arch}.dmg"
     }
   },
   "devDependencies": {

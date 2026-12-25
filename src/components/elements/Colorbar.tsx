@@ -17,17 +17,30 @@ import { UnivariateColorbar } from "./UnivariateColorbar";
 import { operationMap } from "./colorbarUtils";
 import { BivariateColorbar } from "./BivariateColorbar";
 import { useIsMobile } from "@/hooks";
+import { useColormapStore } from "@/stores/ColormapStore";
+import { formatConvertedUnit, IDENTITY_CONVERSION, UNIT_PRESETS } from "@/lib/unitConversion";
+import { adviseColormap, isCvdSafeColormap } from "@/lib/colormapAdvisor";
+import { useLanguageStore } from "@/lib/i18n";
 
 const Colorbar = ({metadata} : { metadata: Record<string, any>}) => {
+    const zh = useLanguageStore(s => s.language === 'zh');
     const {variable, variable2, bivariate, units:unitList} = useGlobalStore(useShallow(s => ({
         variable:s.variable, variable2: s.variable2, bivariate: s.bivariate, units: s.units
     })));
     const colorScale = usePlotStore(s => s.colorScale);
+    const unitConversion = usePlotStore(s => s.unitConversion);
+    const colormapName = useColormapStore(s => s.colormapName);
+    const setColormapName = useColormapStore(s => s.setColormapName);
     const {variable2:analysisVar2, analysisMode, analysisInfo, execute} = useAnalysisStore(useShallow(s => s));
     const {operation, kernelOp} = analysisInfo?? {operation:undefined, kernelOp:undefined};
     const [bivariateSelection, setBivariateSelection] = useState(0);
     const thisVariable = [variable, variable2][bivariateSelection];
-    const units = unitList[bivariateSelection];
+    const rawUnits = unitList[bivariateSelection];
+    const units = formatConvertedUnit(rawUnits, unitConversion);
+    const cvdSafe = useMemo(() => isCvdSafeColormap(colormapName === 'Default' ? 'Spectral' : colormapName), [colormapName]);
+    const advice = useMemo(() => adviseColormap(thisVariable ?? undefined, rawUnits, metadata?.long_name), [thisVariable, rawUnits, metadata]);
+    const [dismissAdvice, setDismissAdvice] = useState(false);
+    useEffect(() => { setDismissAdvice(false); }, [thisVariable]);
     // --- Tick State --- //
     const [tickCount, setTickCount] = useState<number>(5)
     // --- Title States --- //
@@ -53,6 +66,7 @@ const Colorbar = ({metadata} : { metadata: Record<string, any>}) => {
             cScale: 1,
             cOffset: 0,
             colorScale: undefined,
+            unitConversion: IDENTITY_CONVERSION,
             selectedBasinId: 0,
             temporalMode: 'raw',
             temporalSigMask: null,
@@ -85,6 +99,33 @@ const Colorbar = ({metadata} : { metadata: Record<string, any>}) => {
                 {<Metadata data={metadata} variable={thisVariable} isMobile={true} />}
                 {`${analysisString}`}
                 {`${colorString}`}
+                {!bivariate && cvdSafe && (
+                    <span
+                        title={zh ? '感知均匀 / 色盲友好色标（CVD-safe）' : 'Colorblind-friendly (CVD-safe) colormap'}
+                        className="ml-1.5 inline-flex items-center px-1.5 py-0 rounded-full text-[9.5px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 align-middle"
+                    >
+                        CVD ✓
+                    </span>
+                )}
+                {!bivariate && !dismissAdvice && advice && (
+                    (colormapName !== advice.colormap) || (advice.suggestUnitConvId && unitConversion.id === 'none')
+                ) && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (colormapName !== advice.colormap) setColormapName(advice.colormap);
+                            if (advice.suggestUnitConvId) {
+                                const conv = UNIT_PRESETS.find(u => u.id === advice.suggestUnitConvId);
+                                if (conv) usePlotStore.getState().setUnitConversion(conv);
+                            }
+                            setDismissAdvice(true);
+                        }}
+                        title={zh ? advice.reasonZh : advice.reasonEn}
+                        className="ml-1.5 inline-flex items-center px-1.5 py-0 rounded-full text-[9.5px] font-medium bg-sky-500/15 text-sky-400 border border-sky-500/35 hover:bg-sky-500/25 cursor-pointer align-middle"
+                    >
+                        {zh ? `推荐 ${advice.colormap}${advice.suggestUnitConvId ? ' + °C' : ''}` : `Use ${advice.colormap}${advice.suggestUnitConvId ? ' + °C' : ''}`}
+                    </button>
+                )}
             </p>
             {bivariate 
                 ? <BivariateColorbar width={thisWidth} height={24} 

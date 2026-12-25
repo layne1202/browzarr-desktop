@@ -27,6 +27,7 @@ import {
 } from "@/lib/oceanAnalytics";
 import { detectVolumeAxisLayout, getSeriesAxisCapability } from "@/lib/axisOrientation";
 import { lonToSphereDir } from "@/data/geo/projectionPresets";
+import { TSDiagramView } from "./TSDiagramView";
 
 const fmtNum = (v: number | null | undefined, digits = 2): string => {
   if (v === null || v === undefined || !Number.isFinite(v)) return "—";
@@ -513,18 +514,19 @@ export const OceanAnalysisPanel = () => {
 
       {/* Segmented tabs */}
       <div className="px-3.5 pt-2.5">
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted/60 p-0.5">
+        <div className="grid grid-cols-4 gap-1 rounded-xl bg-muted/60 p-0.5">
           {([
             [
               "basins",
               seriesCap.seriesKind === "profile"
-                ? (zh ? "海盆 & 深度廓线" : "Basins & Profile")
+                ? (zh ? "海盆廓线" : "Basins")
                 : seriesCap.seriesKind === "timeseries"
-                  ? (zh ? "海盆 & 时间序列" : "Basins & Series")
+                  ? (zh ? "海盆序列" : "Basins")
                   : (zh ? "海盆分区" : "Basins"),
             ],
-            ["temporal", zh ? "气候态 / 距平 / 趋势" : "Climatology / Trend"],
-            ["qc", zh ? "数据体检 & 直方图" : "QC & Histogram"],
+            ["temporal", zh ? "气候态/趋势" : "Temporal"],
+            ["ts", zh ? "T-S 图" : "T-S"],
+            ["qc", zh ? "质检直方图" : "QC"],
           ] as const).map(([key, label]) => (
             <button
               key={key}
@@ -811,6 +813,8 @@ export const OceanAnalysisPanel = () => {
             </div>
           </div>
         )}
+
+        {oceanPanelTab === "ts" && <TSDiagramView />}
       </div>
     </div>
   );

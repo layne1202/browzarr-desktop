@@ -7,10 +7,13 @@ interface OpenResponse {
   ok: boolean;
   sessionId: string;
   path: string;
+  paths?: string[];
   fileName: string;
   variables: Record<string, any>;
   globalAttributes: Record<string, any>;
   fullMetadata: any[];
+  multiFileCount?: number;
+  timeDim?: string | null;
   error?: string;
 }
 
@@ -86,6 +89,23 @@ export class NativeNetCDFClient {
 
   async getSlicedVariableArray(variable: string, starts: number[], counts: number[]) {
     return this.fetchBinary(variable, starts, counts);
+  }
+
+  async getGridSlice(variable: string, starts: number[] | null, counts: number[] | null, rowStart: number, colStart: number, rowCount = 40, colCount = 20) {
+    if (this.closed) throw new Error('Dataset session is already closed');
+    const res = await fetch('/api/nc/grid_slice', {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ sessionId: this.sessionId, variable, starts, counts, rowStart, colStart, rowCount, colCount }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) throw new Error(json.error || `grid_slice failed (${res.status})`);
+    return json as {
+      values: (number | null)[][];
+      rowStart: number;
+      colStart: number;
+      stats: { rows: number; cols: number; nanCount: number; min: number | null; max: number | null; mean: number | null };
+    };
   }
 
   private async fetchBinary(variable: string, starts: number[] | null, counts: number[] | null): Promise<Float32Array | Float64Array> {
@@ -171,6 +191,7 @@ export async function loadNativeNetCDF(filePath: string, explicitToken?: string)
       showIsoSurface: false,
       cScale: 1,
       cOffset: 0,
+      activeFilePaths: data.paths && data.paths.length > 0 ? data.paths : [filePath],
     });
     useGlobalStore.setState({
       variables: Object.keys(data.variables),
@@ -187,6 +208,76 @@ export async function loadNativeNetCDF(filePath: string, explicitToken?: string)
     return true;
   } catch (error) {
     console.error(`Failed to open native NetCDF file "${fileName}":`, error);
+    setStatus(`Failed: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  } finally {
+    const currentStatus = useGlobalStore.getState().status;
+    if (currentStatus === 'Loading...') setStatus(null);
+  }
+}
+
+export async function loadMultiNativeNetCDF(filePaths: string[], explicitToken?: string): Promise<boolean> {
+  if (!filePaths.length) return false;
+  if (filePaths.length === 1) return loadNativeNetCDF(filePaths[0], explicitToken);
+  const { setStatus } = useGlobalStore.getState();
+  const token = getToken(explicitToken);
+  if (!token) throw new Error('Browzarr Desktop native backend token is missing');
+
+  setStatus(`Opening ${filePaths.length} NetCDF files...`);
+  try {
+    const res = await fetch('/api/nc/open_multi', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Browzarr-Token': token,
+      },
+      body: JSON.stringify({ paths: filePaths }),
+    });
+    const data: OpenResponse = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `Failed to open multi-file dataset (HTTP ${res.status})`);
+    }
+    const client = new NativeNetCDFClient(data, token);
+    useZarrStore.getState().ncModule?.close();
+    useAnalysisStore.setState({
+      analysisMode: false,
+      analysisArray: new Uint8Array(1),
+      analysisInfo: undefined,
+    });
+    usePlotStore.setState({
+      selectedBasinId: 0,
+      temporalMode: 'raw',
+      temporalSigMask: null,
+      origFieldMeta: null,
+      diffMeta: null,
+      probePinned: false,
+      probeInfo: null,
+      showCrossSection: false,
+      showSliceX: false,
+      showSliceY: false,
+      showSliceZ: false,
+      transectMode: false,
+      transectPoints: [],
+      showIsoSurface: false,
+      cScale: 1,
+      cOffset: 0,
+      activeFilePaths: data.paths ?? filePaths,
+    });
+    useGlobalStore.setState({
+      variables: Object.keys(data.variables),
+      zMeta: data.fullMetadata,
+      initStore: `local:${data.fileName}`,
+      titleDescription: {
+        title: `${data.fileName}`,
+        description: `Virtually merged ${data.multiFileCount ?? filePaths.length} files along ${data.timeDim ?? 'time'}`,
+      },
+      openVariables: true,
+    });
+    useZarrStore.setState({ useNC: true, useGT: false, ncModule: client });
+    getDesktopBridge()?.setTitle?.(`${data.fileName} — Browzarr`);
+    return true;
+  } catch (error) {
+    console.error('Failed to open multi NetCDF files:', error);
     setStatus(`Failed: ${error instanceof Error ? error.message : String(error)}`);
     return false;
   } finally {

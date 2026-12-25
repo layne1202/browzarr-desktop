@@ -472,8 +472,36 @@ export const MetaData = ({ meta, metadata }: Props) => {
                                 : dataLength === 1
                                     ? (isZh ? '一维变量不支持地图绘图（可点「属性」查看）' : '1D variable cannot be plotted as a map')
                                     : null;
+                        const gridWarnings: string[] = Array.isArray((meta as any)?.warnings) ? (meta as any).warnings : [];
+                        const recCoarsen = Number((meta as any)?.recommendedCoarsen ?? 1);
+                        const estBytes = Number((meta as any)?.estimatedFloat32Bytes ?? 0);
                         return (
                             <>
+                                {gridWarnings.length > 0 && (
+                                    <div className="text-[10.5px] text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-md px-2.5 py-1.5 space-y-1">
+                                        {gridWarnings.map((w, wi) => <div key={wi}>⚠ {w}</div>)}
+                                    </div>
+                                )}
+                                {recCoarsen >= 2 && !coarsen && (
+                                    <div className="flex items-center justify-between gap-2 text-[10.5px] text-sky-300 bg-sky-500/10 border border-sky-500/25 rounded-md px-2.5 py-1.5">
+                                        <span>
+                                            {isZh
+                                                ? `大体积 3D/4D 数组（约 ${(estBytes / (1024 * 1024)).toFixed(0)} MB），建议降采样 ${recCoarsen}× 防卡顿`
+                                                : `Large array (~${(estBytes / (1024 * 1024)).toFixed(0)} MB); ${recCoarsen}× coarsen recommended`}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setCoarsen(true);
+                                                setKernelSize(recCoarsen);
+                                                setDisplaySpat(String(Math.round(Math.log2(recCoarsen))));
+                                            }}
+                                            className="shrink-0 px-2 py-0.5 rounded bg-sky-500/25 hover:bg-sky-500/40 font-medium cursor-pointer"
+                                        >
+                                            {isZh ? '一键启用' : 'Apply'}
+                                        </button>
+                                    </div>
+                                )}
                                 {unplottableMsg && (
                                     <div className="text-[11px] text-amber-400/90 bg-amber-500/10 border border-amber-500/25 rounded-md px-2.5 py-1.5">
                                         {unplottableMsg}

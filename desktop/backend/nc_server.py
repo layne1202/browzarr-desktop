@@ -26,6 +26,10 @@ from typing import Any
 
 import netCDF4 as nc
 import numpy as np
+try:
+    import cftime  # type: ignore
+except Exception:
+    cftime = None  # type: ignore
 
 # Ensure correct MIME types on Windows (registry often lacks .wasm / .mjs / .webp)
 EXTRA_MIME = {
@@ -158,11 +162,21 @@ def collect_var_info(ds: nc.Dataset, var_path: str) -> dict[str, Any]:
                 is_unlimited = bool(cur_dim.dimensions[dname].isunlimited())
                 break
             cur_dim = cur_dim.parent
+        calendar = None
+        if coord_id:
+            try:
+                _, cvar = resolve_group_and_var(ds, coord_id)
+                if "calendar" in cvar.ncattrs():
+                    cal = serialize_attr_value(cvar.getncattr("calendar"))
+                    calendar = cal if isinstance(cal, str) else str(cal)
+            except Exception:
+                pass
         dims_meta.append({
             "name": dname,
             "len": int(dlen),
             "id": coord_id,
             "units": units,
+            "calendar": calendar,
             "unlimited": is_unlimited,
         })
 
@@ -178,7 +192,14 @@ def collect_var_info(ds: nc.Dataset, var_path: str) -> dict[str, Any]:
 
     itemsize = int(getattr(var.dtype, "itemsize", TYPE_SIZE_FALLBACK.get(dtype, 4)))
     attrs = read_attrs(var)
-    # Remove _FillValue/missing_value auto-confusion only in attributes? Keep them for display.
+    total_float32 = int(size * 4)
+    # VRAM/memory guardrail recommendation for large 3D/4D fields
+    rec_coarsen = 1
+    if total_float32 > 512 * 1024 * 1024:
+        rec_coarsen = 4
+    elif total_float32 > 200 * 1024 * 1024:
+        rec_coarsen = 2
+    grid_type, vertical_type, warnings = _detect_grid_warnings(ds, var, dim_names, attrs)
     return {
         "name": var_path,
         "dtype": dtype,
@@ -188,10 +209,52 @@ def collect_var_info(ds: nc.Dataset, var_path: str) -> dict[str, Any]:
         "dimensions": dim_names,
         "size": int(size),
         "totalSize": int(size * itemsize),
+        "estimatedFloat32Bytes": total_float32,
+        "recommendedCoarsen": rec_coarsen,
+        "gridType": grid_type,
+        "verticalType": vertical_type,
+        "warnings": warnings,
         "attributes": attrs,
         "chunked": is_chunked,
         "chunks": chunks,
     }
+
+
+def _detect_grid_warnings(ds: nc.Dataset, var: nc.Variable, dim_names: list[str], attrs: dict[str, Any]) -> tuple[str, str, list[str]]:
+    """Detect curvilinear/unstructured grids and sigma vertical coords so UI can advise accurately."""
+    warnings: list[str] = []
+    grid_type = "regular"
+    vertical_type = "standard"
+
+    coord_attr = str(attrs.get("coordinates", "") or "")
+    coord_tokens = [t.strip() for t in coord_attr.replace(",", " ").split() if t.strip()]
+    for name in list(ds.variables.keys())[:200]:
+        low = name.lower()
+        if low in ("nav_lon", "nav_lat", "tlon", "tlat", "ulon", "ulat", "xlon", "xlat", "lon_rho", "lat_rho"):
+            v = ds.variables[name]
+            if len(v.dimensions) >= 2:
+                grid_type = "curvilinear"
+                break
+    if grid_type == "regular":
+        for tok in coord_tokens:
+            if tok in ds.variables and len(ds.variables[tok].dimensions) >= 2:
+                grid_type = "curvilinear"
+                break
+    if "node" in [d.lower() for d in dim_names] or "nele" in [d.lower() for d in dim_names]:
+        grid_type = "unstructured"
+
+    if any(d.lower() in ("s_rho", "s_w", "sigma", "lev_sigma", "hybrid_sigma") for d in dim_names):
+        vertical_type = "sigma"
+    elif any("sigma" in str(attrs.get(k, "")).lower() for k in ("standard_name", "formula_terms")):
+        vertical_type = "sigma"
+
+    if grid_type == "curvilinear":
+        warnings.append("Curvilinear/2D lon-lat grid detected (e.g. NEMO/ORCA/ROMS). Index-space preview may look warped; regrid to regular lon/lat for accurate maps.")
+    elif grid_type == "unstructured":
+        warnings.append("Unstructured triangular mesh detected (e.g. FVCOM). Direct raster display is unsupported; interpolate to a regular grid first.")
+    if vertical_type == "sigma":
+        warnings.append("Terrain-following sigma vertical coordinate detected. Depth labels reflect sigma levels rather than geometric meters.")
+    return grid_type, vertical_type, warnings
 
 
 def collect_dataset_summary(ds: nc.Dataset) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
@@ -302,11 +365,22 @@ def _open_nc_unicode_safe(resolved: str) -> tuple[nc.Dataset, bytes | None, str 
 
 
 def _cleanup_entry_resources(entry: dict[str, Any]) -> None:
+    for ds_item in entry.get("multiDatasets") or []:
+        try:
+            ds_item.close()
+        except Exception:
+            pass
     try:
         entry["ds"].close()
     except Exception:
         pass
     entry["memBuf"] = None
+    for lp in (entry.get("multiLinks") or []):
+        try:
+            if lp and os.path.exists(lp):
+                os.unlink(lp)
+        except OSError:
+            pass
     link_path = entry.get("linkPath")
     if link_path:
         try:
@@ -318,6 +392,28 @@ def _cleanup_entry_resources(entry: dict[str, Any]) -> None:
         except OSError:
             pass
         entry["linkPath"] = None
+
+
+def _decode_time_values(values: list[float], units: str, calendar: str | None) -> list[str]:
+    """Decode CF time values using cftime so 360_day / noleap / all_leap / julian work accurately."""
+    cal = (calendar or "standard").strip().lower()
+    if cftime is not None and units and "since" in units.lower():
+        try:
+            arr = np.asarray(values, dtype=np.float64)
+            finite_mask = np.isfinite(arr)
+            out = [""] * len(values)
+            if finite_mask.any():
+                dates = cftime.num2date(arr[finite_mask], units=units, calendar=cal)
+                idx = 0
+                for i, ok in enumerate(finite_mask.tolist()):
+                    if ok:
+                        d = dates[idx]
+                        out[i] = f"{d.year:04d}-{d.month:02d}-{d.day:02d}"
+                        idx += 1
+            return out
+        except Exception:
+            pass
+    return [str(v) for v in values]
 
 
 class SessionStore:
@@ -343,10 +439,12 @@ class SessionStore:
         with self._lock:
             self._sessions[sid] = {
                 "path": resolved,
+                "paths": [resolved],
                 "fileName": os.path.basename(resolved),
                 "ds": ds,
                 "memBuf": mem_buf,
                 "linkPath": link_path,
+                "multi": None,
                 "lock": session_lock,
                 "metaByName": meta_by_name,
             }
@@ -354,10 +452,107 @@ class SessionStore:
         return {
             "sessionId": sid,
             "path": resolved,
+            "paths": [resolved],
             "fileName": os.path.basename(resolved),
             "variables": variables,
             "globalAttributes": global_attrs,
             "fullMetadata": full_meta,
+        }
+
+    def open_multi(self, file_paths: list[str]) -> dict[str, Any]:
+        """Virtually concatenate multiple NetCDF files along the time dimension (open_mfdataset style)."""
+        cleaned = [str(Path(p).resolve()) for p in file_paths if isinstance(p, str) and p.strip()]
+        if len(cleaned) == 1:
+            return self.open_file(cleaned[0])
+        if not cleaned:
+            raise ValueError("No files provided")
+        for p in cleaned:
+            if not os.path.isfile(p):
+                raise FileNotFoundError(f"File not found: {p}")
+
+        opened: list[tuple[str, nc.Dataset, bytes | None, str | None, float]] = []
+        time_dim_name: str | None = None
+        for p in cleaned:
+            ds, mem_buf, link_path = _open_nc_unicode_safe(p)
+            ds.set_auto_maskandscale(True)
+            sort_key = 0.0
+            if time_dim_name is None:
+                for d in ds.dimensions.keys():
+                    if d.lower() in ("time", "t", "times", "date"):
+                        time_dim_name = d
+                        break
+            if time_dim_name and time_dim_name in ds.variables:
+                try:
+                    t0 = ds.variables[time_dim_name][0]
+                    sort_key = float(np.asarray(t0).item()) if np.isfinite(float(np.asarray(t0).item())) else 0.0
+                except Exception:
+                    sort_key = 0.0
+            opened.append((p, ds, mem_buf, link_path, sort_key))
+
+        opened.sort(key=lambda x: (x[4], x[0]))
+        paths = [x[0] for x in opened]
+        datasets = [x[1] for x in opened]
+        links = [x[3] for x in opened]
+        ref_ds = datasets[0]
+
+        global_attrs, variables, full_meta = collect_dataset_summary(ref_ds)
+        # Compute stitched lengths along time_dim_name
+        time_offsets = [0]
+        total_time = 0
+        if time_dim_name:
+            for ds in datasets:
+                n = len(ds.dimensions[time_dim_name]) if time_dim_name in ds.dimensions else 1
+                total_time += n
+                time_offsets.append(total_time)
+            for m in full_meta:
+                if time_dim_name in m["dimensions"]:
+                    ax = m["dimensions"].index(time_dim_name)
+                    m["shape"][ax] = int(total_time)
+                    m["dims"][ax]["len"] = int(total_time)
+                    sz = 1
+                    for s in m["shape"]:
+                        sz *= int(s)
+                    m["size"] = int(sz)
+                    m["estimatedFloat32Bytes"] = int(sz * 4)
+                    if sz * 4 > 512 * 1024 * 1024:
+                        m["recommendedCoarsen"] = 4
+                    elif sz * 4 > 200 * 1024 * 1024:
+                        m["recommendedCoarsen"] = 2
+
+        meta_by_name = {m["name"]: m for m in full_meta}
+        global_attrs["_multi_file_count"] = len(paths)
+        combined_name = f"{os.path.basename(paths[0])} (+{len(paths) - 1} files)"
+        sid = secrets.token_hex(16)
+
+        with self._lock:
+            self._sessions[sid] = {
+                "path": paths[0],
+                "paths": paths,
+                "fileName": combined_name,
+                "ds": ref_ds,
+                "memBuf": opened[0][2],
+                "linkPath": None,
+                "multiLinks": links,
+                "multiDatasets": datasets,
+                "multi": {
+                    "timeDim": time_dim_name,
+                    "offsets": time_offsets,
+                    "totalTime": total_time,
+                } if time_dim_name else None,
+                "lock": threading.Lock(),
+                "metaByName": meta_by_name,
+            }
+
+        return {
+            "sessionId": sid,
+            "path": paths[0],
+            "paths": paths,
+            "fileName": combined_name,
+            "variables": variables,
+            "globalAttributes": global_attrs,
+            "fullMetadata": full_meta,
+            "multiFileCount": len(paths),
+            "timeDim": time_dim_name,
         }
 
     def get(self, sid: str) -> dict[str, Any]:
@@ -471,58 +666,88 @@ def _fast_mask_and_scale(var: nc.Variable, raw: np.ndarray, target_dtype: Any) -
     return arr
 
 
+def _read_single_ds_var(ds: nc.Dataset, var_path: str, starts: list[int] | None, counts: list[int] | None, is_coord_full: bool) -> tuple[np.ndarray, Any]:
+    _, var = resolve_group_and_var(ds, var_path)
+    slices = (
+        slice(None)
+        if (starts is None or counts is None)
+        else tuple(slice(int(s), int(s) + int(c)) for s, c in zip(starts, counts))
+    )
+    var_dtype = np.dtype(var.dtype) if getattr(var.dtype, "kind", None) is not None else None
+    can_fast = (
+        var_dtype is not None
+        and var_dtype.kind in ("i", "u", "f")
+        and var_dtype.itemsize <= 8
+        and (var_dtype.kind != "u" or var_dtype.itemsize <= 4)
+        and (var_dtype.kind != "i" or var_dtype.itemsize <= 4)
+    )
+    if can_fast:
+        target_dtype = np.float64 if (is_coord_full and var_dtype == np.float64) else np.float32
+        try:
+            var.set_auto_maskandscale(False)
+            raw = np.asarray(var[slices])
+            arr = _fast_mask_and_scale(var, raw, target_dtype)
+        except Exception:
+            var.set_auto_maskandscale(True)
+            raw_fallback = var[slices]
+            if np.ma.isMaskedArray(raw_fallback):
+                arr = raw_fallback.astype(target_dtype, copy=False).filled(np.nan)
+            else:
+                arr = np.asarray(raw_fallback, dtype=target_dtype)
+        finally:
+            try:
+                var.set_auto_maskandscale(True)
+            except Exception:
+                pass
+    else:
+        raw = var[slices]
+        target_dtype = np.float64 if (is_coord_full and np.asarray(raw).dtype == np.float64) else np.float32
+        if np.ma.isMaskedArray(raw):
+            arr = raw.astype(target_dtype, copy=False).filled(np.nan)
+        else:
+            arr = np.asarray(raw)
+            if arr.dtype.kind in ("U", "S", "O"):
+                arr = np.arange(arr.size, dtype=np.float64).reshape(arr.shape)
+                target_dtype = np.float64
+            else:
+                arr = arr.astype(target_dtype, copy=False)
+    return arr, target_dtype
+
+
 def read_var_array_binary(entry: dict[str, Any], var_path: str, starts: list[int] | None, counts: list[int] | None) -> tuple[np.ndarray, str, list[int]]:
     with entry["lock"]:
-        ds: nc.Dataset = entry["ds"]
-        _, var = resolve_group_and_var(ds, var_path)
-        slices = (
-            slice(None)
-            if (starts is None or counts is None)
-            else tuple(slice(int(s), int(s) + int(c)) for s, c in zip(starts, counts))
-        )
+        multi = entry.get("multi")
+        datasets = entry.get("multiDatasets")
         is_coord_full = starts is None or counts is None
-        var_dtype = np.dtype(var.dtype) if getattr(var.dtype, "kind", None) is not None else None
-        can_fast = (
-            var_dtype is not None
-            and var_dtype.kind in ("i", "u", "f")
-            and var_dtype.itemsize <= 8
-            and (var_dtype.kind != "u" or var_dtype.itemsize <= 4)
-            and (var_dtype.kind != "i" or var_dtype.itemsize <= 4)
-        )
+        if multi and datasets and multi.get("timeDim"):
+            tdim = multi["timeDim"]
+            ref_info = entry["metaByName"].get(var_path)
+            if ref_info and tdim in ref_info["dimensions"]:
+                ax = ref_info["dimensions"].index(tdim)
+                offsets = multi["offsets"]
+                total_t = multi["totalTime"]
+                t_start = 0 if is_coord_full else int(starts[ax])  # type: ignore[index]
+                t_end = total_t if is_coord_full else t_start + int(counts[ax])  # type: ignore[index]
+                chunks = []
+                out_dtype: Any = np.float32
+                for i, ds_i in enumerate(datasets):
+                    f0, f1 = offsets[i], offsets[i + 1]
+                    ov0, ov1 = max(t_start, f0), min(t_end, f1)
+                    if ov1 <= ov0:
+                        continue
+                    local_s = list(starts) if starts is not None else [0] * len(ref_info["shape"])
+                    local_c = list(counts) if counts is not None else list(ref_info["shape"])
+                    local_s[ax] = ov0 - f0
+                    local_c[ax] = ov1 - ov0
+                    part, dt = _read_single_ds_var(ds_i, var_path, local_s, local_c, is_coord_full)
+                    chunks.append(part)
+                    out_dtype = dt
+                if chunks:
+                    arr = np.concatenate(chunks, axis=ax) if len(chunks) > 1 else chunks[0]
+                    arr = np.ascontiguousarray(arr, dtype=out_dtype)
+                    return arr, ("float64" if out_dtype == np.float64 else "float32"), [int(s) for s in arr.shape]
 
-        if can_fast:
-            target_dtype = np.float64 if (is_coord_full and var_dtype == np.float64) else np.float32
-            prev_mask = True
-            prev_scale = True
-            try:
-                var.set_auto_maskandscale(False)
-                raw = np.asarray(var[slices])
-                arr = _fast_mask_and_scale(var, raw, target_dtype)
-            except Exception:
-                var.set_auto_maskandscale(prev_mask and prev_scale)
-                raw_fallback = var[slices]
-                if np.ma.isMaskedArray(raw_fallback):
-                    arr = raw_fallback.astype(target_dtype, copy=False).filled(np.nan)
-                else:
-                    arr = np.asarray(raw_fallback, dtype=target_dtype)
-            finally:
-                try:
-                    var.set_auto_maskandscale(True)
-                except Exception:
-                    pass
-        else:
-            raw = var[slices]
-            target_dtype = np.float64 if (is_coord_full and np.asarray(raw).dtype == np.float64) else np.float32
-            if np.ma.isMaskedArray(raw):
-                arr = raw.astype(target_dtype, copy=False).filled(np.nan)
-            else:
-                arr = np.asarray(raw)
-                if arr.dtype.kind in ("U", "S", "O"):
-                    arr = np.arange(arr.size, dtype=np.float64).reshape(arr.shape)
-                    target_dtype = np.float64
-                else:
-                    arr = arr.astype(target_dtype, copy=False)
-
+        arr, target_dtype = _read_single_ds_var(entry["ds"], var_path, starts, counts, is_coord_full)
         arr = np.ascontiguousarray(arr)
         shape = [int(s) for s in arr.shape]
         dtype_name = "float64" if target_dtype == np.float64 else "float32"
@@ -530,7 +755,7 @@ def read_var_array_binary(entry: dict[str, Any], var_path: str, starts: list[int
 
 
 class FastTCPServer(ThreadingHTTPServer):
-    allow_reuse_address = True
+    allow_reuse_address = False
     daemon_threads = True
 
     def __init__(self, server_address: tuple[str, int], handler_class: Any, out_dir: Path, token: str, store: SessionStore) -> None:
@@ -610,6 +835,58 @@ class BrowzarrHandler(BaseHTTPRequestHandler):
                     return
                 res = store.open_file(file_path)
                 self._send_json(HTTPStatus.OK, {"ok": True, **res})
+                return
+
+            if path == "/api/nc/open_multi":
+                paths = body.get("paths", [])
+                if not isinstance(paths, list) or not paths:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Missing paths list"})
+                    return
+                res = store.open_multi(paths)
+                self._send_json(HTTPStatus.OK, {"ok": True, **res})
+                return
+
+            if path == "/api/nc/decode_time":
+                vals = body.get("values", [])
+                units = str(body.get("units", ""))
+                cal = body.get("calendar")
+                labels = _decode_time_values(vals, units, str(cal) if cal else None)
+                self._send_json(HTTPStatus.OK, {"ok": True, "labels": labels})
+                return
+
+            if path == "/api/nc/grid_slice":
+                entry = store.get(body["sessionId"])
+                var_name = body["variable"]
+                starts = body.get("starts")
+                counts = body.get("counts")
+                arr, _, shape = read_var_array_binary(entry, var_name, starts, counts)
+                arr2d = np.squeeze(arr)
+                if arr2d.ndim == 1:
+                    arr2d = arr2d[None, :]
+                elif arr2d.ndim == 0:
+                    arr2d = arr2d.reshape(1, 1)
+                elif arr2d.ndim > 2:
+                    arr2d = arr2d.reshape(-1, arr2d.shape[-1])
+                rows, cols = int(arr2d.shape[0]), int(arr2d.shape[1])
+                r0 = max(0, int(body.get("rowStart", 0)))
+                c0 = max(0, int(body.get("colStart", 0)))
+                rc = min(rows - r0, max(1, int(body.get("rowCount", 50))))
+                cc = min(cols - c0, max(1, int(body.get("colCount", 25))))
+                page = arr2d[r0 : r0 + rc, c0 : c0 + cc]
+                vals_out = [
+                    [None if (not np.isfinite(float(x))) else round(float(x), 6) for x in row]
+                    for row in page.tolist()
+                ]
+                finite = arr2d[np.isfinite(arr2d)]
+                stats = {
+                    "rows": rows,
+                    "cols": cols,
+                    "nanCount": int(arr2d.size - finite.size),
+                    "min": float(finite.min()) if finite.size else None,
+                    "max": float(finite.max()) if finite.size else None,
+                    "mean": float(finite.mean()) if finite.size else None,
+                }
+                self._send_json(HTTPStatus.OK, {"ok": True, "values": vals_out, "rowStart": r0, "colStart": c0, "stats": stats})
                 return
 
             if path == "/api/nc/varinfo":

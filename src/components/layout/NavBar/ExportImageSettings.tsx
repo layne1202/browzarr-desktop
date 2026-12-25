@@ -107,8 +107,15 @@ const ExportImageSettings = () => {
     setOrbitDeg,
   } = useImageExportStore(useShallow((s) => s));
 
-  const { plotType, zSlice } = usePlotStore(
-    useShallow((s) => ({ plotType: s.plotType, zSlice: s.zSlice }))
+  const { plotType, zSlice, exportBbox, exportGridStep, setExportBbox, setExportGridStep } = usePlotStore(
+    useShallow((s) => ({
+      plotType: s.plotType,
+      zSlice: s.zSlice,
+      exportBbox: s.exportBbox,
+      exportGridStep: s.exportGridStep,
+      setExportBbox: s.setExportBbox,
+      setExportGridStep: s.setExportGridStep,
+    }))
   );
   const { variable, variable2, dimArrays, dimNames, dimUnits, bivariate, units } = useGlobalStore(
     useShallow((s) => ({
@@ -520,6 +527,45 @@ const ExportImageSettings = () => {
         </div>
 
         <div className="shrink-0 px-4 py-3 bg-popover border-t border-border/70 flex flex-col gap-2">
+          {/* Region BBox Crop & Custom Gridline Step (shared with Python script export) */}
+          <div className="rounded-lg border border-border/60 bg-muted/25 p-2 space-y-1.5 text-[10.5px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-muted-foreground">{zh ? "区域裁剪与经纬网格间距" : "Region Crop & Grid Step"}</span>
+              <select
+                value={exportGridStep}
+                onChange={(e) => setExportGridStep(Number(e.target.value) || 30)}
+                className="h-6 rounded border border-input bg-background px-1 font-mono text-[10.5px]"
+                title={zh ? "自定义经纬网格间隔（°）" : "Custom graticule spacing (°)"}
+              >
+                {[5, 10, 15, 20, 30, 45, 60].map((d) => <option key={d} value={d}>{d}°</option>)}
+              </select>
+            </div>
+            <div className="grid grid-cols-4 gap-1 font-mono">
+              {([0, 1, 2, 3] as const).map((idx) => {
+                const ph = ["W lon", "E lon", "S lat", "N lat"][idx];
+                const val = exportBbox ? exportBbox[idx] : "";
+                return (
+                  <input
+                    key={idx}
+                    type="number"
+                    placeholder={ph}
+                    value={val}
+                    onChange={(e) => {
+                      const num = e.target.value === "" ? NaN : Number(e.target.value);
+                      const base: [number, number, number, number] = exportBbox ? [...exportBbox] : [-180, 180, -90, 90];
+                      if (Number.isFinite(num)) {
+                        base[idx] = num;
+                        setExportBbox(base);
+                      } else if (e.target.value === "") {
+                        setExportBbox(null);
+                      }
+                    }}
+                    className="h-6 rounded border border-input bg-background px-1 text-[10px]"
+                  />
+                );
+              })}
+            </div>
+          </div>
           <div className="flex flex-col gap-1.5">
             <FieldLabel help={t.exportAsHelp}>{t.exportAs}</FieldLabel>
             <Switcher

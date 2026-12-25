@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import * as THREE from "three";
 import { DEFAULT_CENTRAL_LON, lonToSphereDir } from "@/data/geo/projectionPresets";
+import { IDENTITY_CONVERSION, type UnitConversion } from "@/lib/unitConversion";
 
 const [initCamX, initCamY, initCamZ] = lonToSphereDir(DEFAULT_CENTRAL_LON);
 
@@ -61,13 +62,31 @@ type PlotState ={
   // Point Probe (Item 1)
   probeInfo: { lon: number; lat: number; value: number | null; unit?: string; dimLabel?: string; basinId: number; x: number; y: number } | null;
   probePinned: boolean;
-  // Ocean Analysis Panel, Basins & Temporal Mode (Items 2, 3, 5)
+  // Ocean Analysis Panel, Basins & Temporal Mode (Items 2, 3, 5) + T-S Diagram
   showOceanPanel: boolean;
-  oceanPanelTab: 'basins' | 'temporal' | 'qc';
+  oceanPanelTab: 'basins' | 'temporal' | 'qc' | 'ts';
   selectedBasinId: number;
   temporalMode: 'raw' | 'climatology' | 'anomaly' | 'annual' | 'djf' | 'mam' | 'jja' | 'son' | 'trend';
   temporalSigMask: Uint8Array | null;
   origFieldMeta: { minVal: number; maxVal: number; scaling: number; colormapName: string; flipColormap: boolean } | null;
+  // Display-layer unit conversion, active file paths, crosshair sync, command palette, Panoply tools, vectors
+  unitConversion: UnitConversion;
+  activeFilePaths: string[];
+  hoverCoord: { fracX?: number; fracY?: number; fracZ?: number; axis?: 'x' | 'y' | 'z'; label?: string } | null;
+  sliceDragLabel: string | null;
+  showCommandPalette: boolean;
+  showArrayGrid: boolean;
+  showSplitCompare: boolean;
+  showPythonExportModal: boolean;
+  showVectorOverlay: boolean;
+  vectorMode: 'arrows' | 'streamlines';
+  vectorUName: string | null;
+  vectorVName: string | null;
+  vectorStride: number;
+  vectorScale: number;
+  vectorColor: string;
+  exportBbox: [number, number, number, number] | null;
+  exportGridStep: number;
   // 3D Isosurface (Item 11)
   showIsoSurface: boolean;
   isoThreshold: number;
@@ -165,11 +184,28 @@ type PlotState ={
   setProbeInfo: (info: PlotState['probeInfo']) => void;
   setProbePinned: (pinned: boolean) => void;
   setShowOceanPanel: (show: boolean) => void;
-  setOceanPanelTab: (tab: 'basins' | 'temporal' | 'qc') => void;
+  setOceanPanelTab: (tab: 'basins' | 'temporal' | 'qc' | 'ts') => void;
   setSelectedBasinId: (id: number) => void;
   setTemporalMode: (mode: PlotState['temporalMode']) => void;
   setTemporalSigMask: (mask: Uint8Array | null) => void;
   setOrigFieldMeta: (meta: PlotState['origFieldMeta']) => void;
+  setUnitConversion: (conv: UnitConversion) => void;
+  setActiveFilePaths: (paths: string[]) => void;
+  setHoverCoord: (hc: PlotState['hoverCoord']) => void;
+  setSliceDragLabel: (lbl: string | null) => void;
+  setShowCommandPalette: (show: boolean) => void;
+  setShowArrayGrid: (show: boolean) => void;
+  setShowSplitCompare: (show: boolean) => void;
+  setShowPythonExportModal: (show: boolean) => void;
+  setShowVectorOverlay: (show: boolean) => void;
+  setVectorMode: (mode: 'arrows' | 'streamlines') => void;
+  setVectorUName: (u: string | null) => void;
+  setVectorVName: (v: string | null) => void;
+  setVectorStride: (s: number) => void;
+  setVectorScale: (s: number) => void;
+  setVectorColor: (c: string) => void;
+  setExportBbox: (bbox: [number, number, number, number] | null) => void;
+  setExportGridStep: (step: number) => void;
   setShowIsoSurface: (show: boolean) => void;
   setIsoThreshold: (val: number) => void;
   setIsoOpacity: (val: number) => void;
@@ -290,6 +326,23 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   overRideCamera: false,
   preProject : false, // reproject data on dataloader before 'show' is true;
   colorScale: undefined,
+  unitConversion: IDENTITY_CONVERSION,
+  activeFilePaths: [],
+  hoverCoord: null,
+  sliceDragLabel: null,
+  showCommandPalette: false,
+  showArrayGrid: false,
+  showSplitCompare: false,
+  showPythonExportModal: false,
+  showVectorOverlay: false,
+  vectorMode: 'arrows',
+  vectorUName: null,
+  vectorVName: null,
+  vectorStride: 6,
+  vectorScale: 1.0,
+  vectorColor: '#111827',
+  exportBbox: null,
+  exportGridStep: 30,
 
   setVTransferRange: (vTransferRange) => set({ vTransferRange }),
   setVTransferScale: (vTransferScale) => set({ vTransferScale }),
@@ -350,6 +403,23 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   setTemporalMode: (temporalMode) => set({ temporalMode }),
   setTemporalSigMask: (temporalSigMask) => set({ temporalSigMask }),
   setOrigFieldMeta: (origFieldMeta) => set({ origFieldMeta }),
+  setUnitConversion: (unitConversion) => set({ unitConversion }),
+  setActiveFilePaths: (activeFilePaths) => set({ activeFilePaths }),
+  setHoverCoord: (hoverCoord) => set({ hoverCoord }),
+  setSliceDragLabel: (sliceDragLabel) => set({ sliceDragLabel }),
+  setShowCommandPalette: (showCommandPalette) => set({ showCommandPalette }),
+  setShowArrayGrid: (showArrayGrid) => set({ showArrayGrid }),
+  setShowSplitCompare: (showSplitCompare) => set({ showSplitCompare }),
+  setShowPythonExportModal: (showPythonExportModal) => set({ showPythonExportModal }),
+  setShowVectorOverlay: (showVectorOverlay) => set({ showVectorOverlay }),
+  setVectorMode: (vectorMode) => set({ vectorMode }),
+  setVectorUName: (vectorUName) => set({ vectorUName }),
+  setVectorVName: (vectorVName) => set({ vectorVName }),
+  setVectorStride: (vectorStride) => set({ vectorStride }),
+  setVectorScale: (vectorScale) => set({ vectorScale }),
+  setVectorColor: (vectorColor) => set({ vectorColor }),
+  setExportBbox: (exportBbox) => set({ exportBbox }),
+  setExportGridStep: (exportGridStep) => set({ exportGridStep }),
   setShowIsoSurface: (showIsoSurface) => set({ showIsoSurface }),
   setIsoThreshold: (isoThreshold) => set({ isoThreshold }),
   setIsoOpacity: (isoOpacity) => set({ isoOpacity }),
