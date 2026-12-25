@@ -185,42 +185,101 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     return computeVolumeDistance();
   };
 
-  const startCameraAnim = (endDir: THREE.Vector3, endUp: THREE.Vector3, duration = 650) => {
-    const controls = orbitRef.current;
-    if (!controls) return;
+  // Smooth luxury S-curve easing (gentle launch + long velvety feather-stop deceleration)
+  const easeCinema = (t: number) => {
+    // Blend gentle ease-in ramp (first 15%) with silky quartic ease-out tail
+    const p = Math.max(0, Math.min(1, t));
+    return p < 0.5
+      ? 4 * p * p * p
+      : 1 - Math.pow(-2 * p + 2, 3) / 2;
+  };
+  const easeSilkOut = (t: number) => {
+    const p = Math.max(0, Math.min(1, t));
+    // Soft quadratic onset into smooth cubic-quartic tail (never feels shoved!)
+    return 1 - Math.pow(1 - p, 2.8) * (1 - p * 0.25 * (1 - p));
+  };
+  const slerpDir = (a: THREE.Vector3, b: THREE.Vector3, t: number): THREE.Vector3 => {
+    const na = a.clone().normalize();
+    const nb = b.clone().normalize();
+    const dot = Math.max(-1, Math.min(1, na.dot(nb)));
+    if (dot > 0.9995) return na.lerp(nb, t).normalize();
+    const theta = Math.acos(dot);
+    const sinTheta = Math.sin(theta);
+    if (sinTheta < 1e-5) return na.lerp(nb, t).normalize();
+    const wA = Math.sin((1 - t) * theta) / sinTheta;
+    const wB = Math.sin(t * theta) / sinTheta;
+    return new THREE.Vector3(
+      na.x * wA + nb.x * wB,
+      na.y * wA + nb.y * wB,
+      na.z * wA + nb.z * wB
+    ).normalize();
+  };
+
+  // Frame-hitch-proof animation driver: clamps dt <= 42ms and skips initial shader-compile hitch
+  // so WebGPU compiles or reproject() NEVER eat half the animation or cause jumpy skips.
+  const runCameraTimeline = (duration: number, onFrame: (rawT: number) => void) => {
     if (animCancelRef.current !== null) {
       cancelAnimationFrame(animCancelRef.current);
       animCancelRef.current = null;
     }
-    const startPos = controls.object.position.clone();
-    const startTarget = controls.target.clone();
-    const endTarget = new THREE.Vector3(0, 0, 0);
-    const startUp = controls.object.up.clone();
-    const endPos = endDir.clone().normalize().multiplyScalar(useOrtho ? 10 : getTargetPerspDistance());
-    const startZoom = controls.object.zoom;
-    const targetZoom = getTargetOrthoZoom();
-    const startTime = performance.now();
+    let elapsed = 0;
+    let lastTime = 0;
+    let warmupFrames = 2;
+    onFrame(0);
 
-    const animate = (time: number) => {
-      const rawT = Math.min((time - startTime) / duration, 1);
-      // Ease-out cubic for silky Mac/iOS-grade deceleration
-      const t = 1 - Math.pow(1 - rawT, 3);
-      controls.object.position.lerpVectors(startPos, endPos, t);
-      controls.target.lerpVectors(startTarget, endTarget, t);
-      controls.object.up.lerpVectors(startUp, endUp, t).normalize();
-      if (useOrtho) {
-        controls.object.zoom = THREE.MathUtils.lerp(startZoom, targetZoom, t);
-        controls.object.updateProjectionMatrix();
+    const step = (time: number) => {
+      if (warmupFrames > 0) {
+        warmupFrames--;
+        lastTime = time;
+        onFrame(0);
+        animCancelRef.current = requestAnimationFrame(step);
+        return;
       }
-      controls.update();
-      invalidate();
+      const dt = lastTime > 0 ? Math.max(0, time - lastTime) : 16.67;
+      lastTime = time;
+      // Never let a single stall skip more than ~42ms (24fps floor) of motion
+      elapsed = Math.min(duration, elapsed + Math.min(dt, 42));
+      const rawT = duration > 0 ? elapsed / duration : 1;
+      onFrame(rawT);
       if (rawT < 1) {
-        animCancelRef.current = requestAnimationFrame(animate);
+        animCancelRef.current = requestAnimationFrame(step);
       } else {
         animCancelRef.current = null;
       }
     };
-    animCancelRef.current = requestAnimationFrame(animate);
+    animCancelRef.current = requestAnimationFrame(step);
+  };
+
+  // Smooth great-circle camera orbit animation for AxisBars / Basin / Preset buttons
+  const startCameraAnim = (endDir: THREE.Vector3, endUp: THREE.Vector3, duration = 1100) => {
+    const controls = orbitRef.current;
+    const cam = cameraRef.current ?? controls?.object;
+    if (!controls || !cam) return;
+    const startPos = cam.position.clone();
+    const startDist = Math.max(startPos.length(), 0.001);
+    const startDir = startPos.clone().divideScalar(startDist);
+    const endDirN = endDir.clone().normalize();
+    const startTarget = controls.target.clone();
+    const endTarget = new THREE.Vector3(0, 0, 0);
+    const startUp = cam.up.clone();
+    const startZoom = (cam as THREE.OrthographicCamera).zoom ?? getTargetOrthoZoom();
+
+    runCameraTimeline(duration, (rawT) => {
+      const t = easeCinema(rawT);
+      const endDistNow = useOrtho ? 10 : getTargetPerspDistance();
+      const targetZoomNow = getTargetOrthoZoom();
+      const dir = slerpDir(startDir, endDirN, t);
+      const dist = THREE.MathUtils.lerp(startDist, endDistNow, t);
+      cam.position.copy(dir.multiplyScalar(dist));
+      controls.target.lerpVectors(startTarget, endTarget, t);
+      cam.up.lerpVectors(startUp, endUp, t).normalize();
+      if (useOrtho) {
+        (cam as THREE.OrthographicCamera).zoom = THREE.MathUtils.lerp(startZoom, targetZoomNow, t);
+        (cam as THREE.OrthographicCamera).updateProjectionMatrix();
+      }
+      controls.update();
+      invalidate();
+    });
   };
 
   // Cancel any in-progress reset animation immediately if user drags/zooms
@@ -237,145 +296,108 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     return () => { controls.removeEventListener('start', onStart); };
   }, []);
 
-  const startSphereRevealAnim = (targetLon: number, duration = 2000) => {
+  // Sphere globe arrival: majestic 2.6s real painted ~165° orbital glide with soft high-lat settle
+  const startSphereRevealAnim = (targetLon: number, duration = 2600) => {
     const controls = orbitRef.current;
     const cam = cameraRef.current ?? controls?.object;
     if (!controls || !cam) return;
-    if (animCancelRef.current !== null) {
-      cancelAnimationFrame(animCancelRef.current);
-      animCancelRef.current = null;
-    }
-    const startLon = targetLon - 125;
-    const endDist = useOrtho ? 10 : getTargetPerspDistance();
-    const startDist = useOrtho ? 10 : endDist * 1.24;
-    const endZoom = getTargetOrthoZoom();
-    const startZoom = endZoom / 1.2;
-    const startUp = cam.up.clone();
+    const startLon = targetLon - 165;
+    const initEndDist = useOrtho ? 10 : getTargetPerspDistance();
+    const startDist = useOrtho ? 10 : initEndDist * 1.45;
+    const initEndZoom = getTargetOrthoZoom();
+    const startZoom = initEndZoom / 1.38;
+    const startUp = new THREE.Vector3(0, 1, 0);
     const endUp = new THREE.Vector3(0, 1, 0);
-    const startTime = performance.now();
 
-    const animate = (time: number) => {
-      const rawT = Math.min((time - startTime) / duration, 1);
-      // easeOutCubic: silky, visibly continuous 2s Earth spin deceleration
-      const t = 1 - Math.pow(1 - rawT, 3);
+    runCameraTimeline(duration, (rawT) => {
+      const t = easeCinema(rawT);
+      const tZoom = easeSilkOut(rawT);
+      const endDistNow = useOrtho ? 10 : getTargetPerspDistance();
+      const endZoomNow = getTargetOrthoZoom();
       const lon = THREE.MathUtils.lerp(startLon, targetLon, t);
       const [dx, , dz] = lonToSphereDir(lon);
-      // Subtle high-latitude tilt settling onto the equator
-      const tiltY = THREE.MathUtils.lerp(0.25, 0.0, t);
+      // Graceful latitude arc: opens slightly elevated (~20°) and kisses the equator on arrival
+      const tiltY = THREE.MathUtils.lerp(0.36, 0.0, t);
       const dir = new THREE.Vector3(dx, tiltY, dz).normalize();
-      const dist = THREE.MathUtils.lerp(startDist, endDist, t);
+      const dist = THREE.MathUtils.lerp(startDist, endDistNow, tZoom);
       cam.position.copy(dir.multiplyScalar(dist));
       cam.up.lerpVectors(startUp, endUp, t).normalize();
       controls.target.set(0, 0, 0);
       if (useOrtho) {
-        (cam as THREE.OrthographicCamera).zoom = THREE.MathUtils.lerp(startZoom, endZoom, t);
+        (cam as THREE.OrthographicCamera).zoom = THREE.MathUtils.lerp(startZoom, endZoomNow, tZoom);
         (cam as THREE.OrthographicCamera).updateProjectionMatrix();
       }
       controls.update();
       invalidate();
-      if (rawT < 1) {
-        animCancelRef.current = requestAnimationFrame(animate);
-      } else {
-        animCancelRef.current = null;
-      }
-    };
-    // Place immediately at start frame to avoid single-frame jump
-    const [s0x, , s0z] = lonToSphereDir(startLon);
-    const initDir = new THREE.Vector3(s0x, 0.25, s0z).normalize();
-    cam.position.copy(initDir.multiplyScalar(startDist));
-    controls.target.set(0, 0, 0);
-    if (useOrtho) {
-      (cam as THREE.OrthographicCamera).zoom = startZoom;
-      (cam as THREE.OrthographicCamera).updateProjectionMatrix();
-    }
-    controls.update();
-    invalidate();
-    animCancelRef.current = requestAnimationFrame(animate);
+    });
   };
 
-  const startFlatRevealAnim = (duration = 680) => {
+  // Flat map arrival: unhurried 1.4s real painted atlas-unfold zoom-in & gentle vertical lift
+  const startFlatRevealAnim = (duration = 1400) => {
     const controls = orbitRef.current;
     const cam = cameraRef.current ?? controls?.object;
     if (!controls || !cam) return;
-    if (animCancelRef.current !== null) {
-      cancelAnimationFrame(animCancelRef.current);
-      animCancelRef.current = null;
-    }
-    const endDist = useOrtho ? 10 : getTargetPerspDistance();
-    const startDist = useOrtho ? 10 : endDist * 1.18;
-    const endZoom = getTargetOrthoZoom();
-    const startZoom = endZoom / 1.16;
-    const startPos = new THREE.Vector3(0, 0.14, startDist);
-    const endPos = new THREE.Vector3(0, 0, endDist);
-    const startTarget = controls.target.clone();
-    const endTarget = new THREE.Vector3(0, 0, 0);
+    const initEndDist = useOrtho ? 10 : getTargetPerspDistance();
+    const startDist = useOrtho ? 10 : initEndDist * 1.55;
+    const initEndZoom = getTargetOrthoZoom();
+    const startZoom = initEndZoom / 1.52;
+    const startY = -0.36;
+    const startX = -0.14;
     cam.up.set(0, 1, 0);
-    const startTime = performance.now();
 
-    const animate = (time: number) => {
-      const rawT = Math.min((time - startTime) / duration, 1);
-      const t = 1 - Math.pow(1 - rawT, 3);
-      cam.position.lerpVectors(startPos, endPos, t);
-      controls.target.lerpVectors(startTarget, endTarget, t);
+    runCameraTimeline(duration, (rawT) => {
+      const t = easeCinema(rawT);
+      const endDistNow = useOrtho ? 10 : getTargetPerspDistance();
+      const endZoomNow = getTargetOrthoZoom();
+      const x = THREE.MathUtils.lerp(startX, 0, t);
+      const y = THREE.MathUtils.lerp(startY, 0, t);
+      const dist = THREE.MathUtils.lerp(startDist, endDistNow, t);
+      cam.position.set(x, y, dist);
+      controls.target.set(x * 0.65, y * 0.65, 0);
       if (useOrtho) {
-        (cam as THREE.OrthographicCamera).zoom = THREE.MathUtils.lerp(startZoom, endZoom, t);
+        (cam as THREE.OrthographicCamera).zoom = THREE.MathUtils.lerp(startZoom, endZoomNow, t);
         (cam as THREE.OrthographicCamera).updateProjectionMatrix();
       }
       controls.update();
       invalidate();
-      if (rawT < 1) {
-        animCancelRef.current = requestAnimationFrame(animate);
-      } else {
-        animCancelRef.current = null;
-      }
-    };
-    animCancelRef.current = requestAnimationFrame(animate);
+    });
   };
 
-  const startVolumeRevealAnim = (duration = 950) => {
+  // Volume cube arrival: dramatic 1.9s real painted ~95° spherical-arc fly-in to isometric 3/4 view
+  const startVolumeRevealAnim = (duration = 1900) => {
     const controls = orbitRef.current;
     const cam = cameraRef.current ?? controls?.object;
     if (!controls || !cam) return;
-    if (animCancelRef.current !== null) {
-      cancelAnimationFrame(animCancelRef.current);
-      animCancelRef.current = null;
-    }
-    const endDist = useOrtho ? 10 : computeVolumeDistance();
-    const startDist = useOrtho ? 10 : endDist * 1.24;
-    const endZoom = getTargetOrthoZoom();
-    const startZoom = endZoom / 1.18;
-    const startDir = new THREE.Vector3(-0.32, 0.92, 1.38).normalize();
+    const initEndDist = useOrtho ? 10 : computeVolumeDistance();
+    const startDist = useOrtho ? 10 : initEndDist * 1.48;
+    const initEndZoom = getTargetOrthoZoom();
+    const startZoom = initEndZoom / 1.4;
+    const startDir = new THREE.Vector3(0.92, 0.22, 1.28).normalize();
     const endDir = new THREE.Vector3(-1, 0.72, 1).normalize();
-    const startPos = startDir.multiplyScalar(startDist);
-    const endPos = endDir.multiplyScalar(endDist);
-    const startUp = cam.up.clone();
+    const startUp = new THREE.Vector3(0, 1, 0);
     const endUp = new THREE.Vector3(0, 1, 0);
-    const startTime = performance.now();
 
-    const animate = (time: number) => {
-      const rawT = Math.min((time - startTime) / duration, 1);
-      const t = 1 - Math.pow(1 - rawT, 3);
-      const dir = startPos.clone().normalize().lerp(endPos.clone().normalize(), t).normalize();
-      const dist = THREE.MathUtils.lerp(startDist, endDist, t);
+    runCameraTimeline(duration, (rawT) => {
+      const t = easeCinema(rawT);
+      const tDist = easeSilkOut(rawT);
+      const endDistNow = useOrtho ? 10 : computeVolumeDistance();
+      const endZoomNow = getTargetOrthoZoom();
+      const dir = slerpDir(startDir, endDir, t);
+      const dist = THREE.MathUtils.lerp(startDist, endDistNow, tDist);
       cam.position.copy(dir.multiplyScalar(dist));
       cam.up.lerpVectors(startUp, endUp, t).normalize();
       controls.target.set(0, 0, 0);
       if (useOrtho) {
-        (cam as THREE.OrthographicCamera).zoom = THREE.MathUtils.lerp(startZoom, endZoom, t);
+        (cam as THREE.OrthographicCamera).zoom = THREE.MathUtils.lerp(startZoom, endZoomNow, tDist);
         (cam as THREE.OrthographicCamera).updateProjectionMatrix();
       }
       controls.update();
       invalidate();
-      if (rawT < 1) {
-        animCancelRef.current = requestAnimationFrame(animate);
-      } else {
-        animCancelRef.current = null;
-      }
-    };
-    animCancelRef.current = requestAnimationFrame(animate);
+    });
   };
 
-  // Reset Camera Position and Target (silky reveal matching active view)
+  // Reset Camera Position and Target (full luxury reveal matching active view)
+  // Note: intentionally keyed ONLY on resetCamera so dataset isFlat transitions never cancel reveal anims!
   useEffect(()=>{
     if (!hasMounted.current){
       hasMounted.current = true;
@@ -383,29 +405,33 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     }
     if (overRideCamera) return;
     if (plotType === 'flat' || isFlat) {
-      startFlatRevealAnim(680);
+      startFlatRevealAnim(1400);
     } else if (plotType === 'sphere') {
-      startSphereRevealAnim(centralLon, 2000);
+      startSphereRevealAnim(centralLon, 2600);
     } else {
-      startVolumeRevealAnim(950);
+      startVolumeRevealAnim(1900);
     }
+  }, [resetCamera]);
+
+  // Quick-view preset animation (Volume Top/Front/Side/Bottom/Back/Iso & AxisBars)
+  useEffect(() => {
+    if (!cameraPreset) return;
+    startCameraAnim(
+      new THREE.Vector3(...cameraPreset.dir),
+      new THREE.Vector3(...(cameraPreset.up ?? [0, 1, 0])),
+      1100
+    );
+  }, [cameraPreset?.nonce]);
+
+  // Cancel any running animation cleanly only on unmount
+  useEffect(() => {
     return () => {
       if (animCancelRef.current !== null) {
         cancelAnimationFrame(animCancelRef.current);
         animCancelRef.current = null;
       }
     };
-  }, [resetCamera, isFlat]);
-
-  // Quick-view preset animation (Volume Top/Front/Side/Bottom/Back/Iso)
-  useEffect(() => {
-    if (!cameraPreset) return;
-    startCameraAnim(
-      new THREE.Vector3(...cameraPreset.dir),
-      new THREE.Vector3(...(cameraPreset.up ?? [0, 1, 0])),
-      520
-    );
-  }, [cameraPreset?.nonce]);
+  }, []);
 
   // ---- Switch from Perspective to Orthographic ---- //
   useEffect(()=>{
@@ -483,9 +509,11 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
         oCam.updateProjectionMatrix();
       }
       if (shouldReveal) {
-        startFlatRevealAnim(680);
+        startFlatRevealAnim(1400);
         return;
       }
+      // Never snap or fight an in-progress reveal animation when reproject() updates shape.y
+      if (animCancelRef.current !== null) return;
       if (useOrtho) {
         const oCam = cam as THREE.OrthographicCamera;
         oCam.zoom = getTargetOrthoZoom();
@@ -500,9 +528,10 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       }
     } else if (plotType === 'sphere') {
       if (shouldReveal) {
-        startSphereRevealAnim(centralLon, 2000);
+        startSphereRevealAnim(centralLon, 2600);
         return;
       }
+      if (animCancelRef.current !== null) return;
       const [sx, sy, sz] = lonToSphereDir(centralLon);
       const dir = new THREE.Vector3(sx, sy, sz);
       if (useOrtho) {
@@ -519,9 +548,10 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       }
     } else if (plotType === 'volume') {
       if (shouldReveal) {
-        startVolumeRevealAnim(950);
+        startVolumeRevealAnim(1900);
         return;
       }
+      if (animCancelRef.current !== null) return;
       // Auto-frame Volume at a clear isometric 3D angle (never flat face-on!)
       const dir = new THREE.Vector3(-1, 0.72, 1).normalize();
       cam.up.set(0, 1, 0);
