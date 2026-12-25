@@ -1,8 +1,7 @@
 "use client";
 
 import { ThemeProvider } from "next-themes";
-import { Footer, VersionSelector } from "@/components/ui";
-import GithubButton from "@/components/elements/GithubButton";
+import { Footer } from "@/components/ui";
 import MobileUIHider from "@/components/layout/MobileUIHider";
 import ThemeSwitch from "@/components/widgets/ThemeSwitch";
 import LanguageSwitch from "@/components/widgets/LanguageSwitch";
@@ -22,11 +21,10 @@ export default function ClientRoot({
 		>
 			<StoreInitializer />
 			<MobileUIHider />
-			{/* right menu */}
-			<div className="fixed top-2 right-4 z-50 flex items-center gap-2">
-				<VersionSelector />
+			{/* right menu: minimalist language + theme pill */}
+			<div className="fixed top-2.5 right-3.5 z-50 flex items-center gap-0.5 rounded-full border border-border/60 bg-popover/75 backdrop-blur-xl px-1.5 py-0.5 shadow-sm transition-colors">
 				<LanguageSwitch />
-				<GithubButton />
+				<span className="h-3.5 w-px bg-border/60 mx-0.5" aria-hidden="true" />
 				<ThemeSwitch />
 			</div>
 			<main className="min-h-screen">{children}</main>

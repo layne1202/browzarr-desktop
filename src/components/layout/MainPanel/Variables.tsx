@@ -313,6 +313,11 @@ const Variables = () => {
               <MetaData
                 meta={meta}
                 metadata={metadata}
+                onPlotComplete={() => {
+                  setOpenMetaPopover(false);
+                  setShowMeta(false);
+                  setOpenVariables(false);
+                }}
               />
             )}
           </PopoverContent>
@@ -328,6 +333,11 @@ const Variables = () => {
                 <MetaData
                   meta={meta}
                   metadata={metadata}
+                  onPlotComplete={() => {
+                    setOpenMetaPopover(false);
+                    setShowMeta(false);
+                    setOpenVariables(false);
+                  }}
                 />
               )}
             </div>

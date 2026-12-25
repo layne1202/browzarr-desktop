@@ -66,6 +66,7 @@ type Props = {
     [key: string]: unknown;
   };
   metadata?: Record<string, unknown>;
+  onPlotComplete?: () => void;
 };
 
 function useSizeData(
@@ -266,7 +267,7 @@ function MetaInfo({
     )
 }
 
-export const MetaData = ({ meta, metadata }: Props) => {
+export const MetaData = ({ meta, metadata, onPlotComplete }: Props) => {
     // --- STATES --- //
     const { t } = useT();
     const isMobile = useIsMobile();
@@ -368,6 +369,7 @@ export const MetaData = ({ meta, metadata }: Props) => {
         setVariable(meta.name || '');
         clearProjectionData();
         ReFetch();
+        onPlotComplete?.();
     }
 
     return (

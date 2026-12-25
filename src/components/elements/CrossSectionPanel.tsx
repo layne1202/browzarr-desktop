@@ -936,12 +936,12 @@ export const CrossSectionPanel = () => {
 
   const stylePos: React.CSSProperties = panelPos
     ? { left: panelPos.x, top: panelPos.y, width: `min(${panelWidth}px, calc(100vw - 32px))` }
-    : { bottom: 56, right: 78, width: `min(${panelWidth}px, calc(100vw - 96px))` };
+    : { bottom: 60, right: 76, width: `min(${panelWidth}px, calc(100vw - 96px))` };
 
   return (
     <div
       ref={panelRef}
-      className="fixed z-[60] rounded-2xl border border-border bg-popover/95 backdrop-blur-xl shadow-2xl p-3 text-popover-foreground select-none animate-in fade-in duration-150"
+      className="fixed z-[60] rounded-2xl border border-border/60 bg-popover/88 backdrop-blur-2xl shadow-2xl p-3 text-popover-foreground select-none animate-in fade-in duration-150"
       style={stylePos}
     >
       {/* Draggable Apple-style segmented toolbar (double-click to re-dock bottom-right) */}

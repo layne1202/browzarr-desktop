@@ -66,7 +66,22 @@ export const useDataFetcher = () => {
                         const arrays = await GetDimInfo(variable);
                         if (cancelled) return;
                         const { dimArrays, dimUnits, dimNames } = arrays;
-                        const mapping = detectGeographicAxisMapping(dimNames, dimUnits);
+                        const existingMapping = useZarrStore.getState().axisMapping;
+                        const detectedMapping = detectGeographicAxisMapping(dimNames, dimUnits);
+                        const hasDetectedOverride =
+                            detectedMapping.x >= 0 || detectedMapping.y >= 0 || detectedMapping.z >= 0;
+                        const hasValidExisting =
+                            existingMapping &&
+                            existingMapping.x >= 0 &&
+                            existingMapping.y >= 0 &&
+                            existingMapping.x < dimNames.length &&
+                            existingMapping.y < dimNames.length &&
+                            (existingMapping.z < 0 || existingMapping.z < dimNames.length);
+                        const mapping = hasDetectedOverride
+                            ? detectedMapping
+                            : hasValidExisting
+                                ? existingMapping
+                                : detectedMapping;
                         useZarrStore.getState().setAxisMapping(mapping);
                         useGlobalStore.setState({
                             dimArrays, dimNames, dimUnits,

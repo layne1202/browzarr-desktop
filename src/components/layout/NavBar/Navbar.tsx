@@ -6,7 +6,6 @@ import {
 	QuickTip,
 	useCSSVariable,
 	Button,
-	AxisBars,
 } from "@/components/ui";
 import "../css/Navbar.css";
 import { RotateCcw, Activity } from "lucide-react";
@@ -125,15 +124,13 @@ const Navbar = React.memo(function Navbar() {
 								onClick={() => {
 									const next = !showCrossSection;
 									if (next) {
-										if (plotType === "flat") {
+										if (plotType !== "volume") {
 											setPlotType("volume");
 											setUseOrtho(false);
 										}
-										if (plotType !== "sphere") {
-											selectCrossSectionAxis(
-												crossSectionAxis === "transect" ? "y" : crossSectionAxis
-											);
-										}
+										selectCrossSectionAxis(
+											crossSectionAxis === "transect" ? "y" : crossSectionAxis
+										);
 										setShowCrossSection(true);
 									} else {
 										closeCrossSection();
@@ -165,7 +162,6 @@ const Navbar = React.memo(function Navbar() {
 					<ExportImageSettings />
 				</div>
 			</div>
-			{plotOn && <AxisBars />}
 		</nav>
 	);
 });

@@ -70,7 +70,19 @@ export const CommandPalette = () => {
       { id: "basin-so", keywords: "so southern 南大洋", labelZh: "定位南大洋视角", labelEn: "Focus Southern Ocean", categoryZh: "海盆", categoryEn: "Basin", run: () => { ps().setCameraPreset([0, -1, 0.2], [0, 0, 1]); ps().setShowOceanPanel(true); ps().setOceanPanelTab("basins"); } },
 
       // Analysis & view tools
-      { id: "tool-xsec", keywords: "section slice 截面 剖面", labelZh: "打开/关闭 2D/3D 截面图", labelEn: "Toggle Cross-Section Panel", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowCrossSection(!ps().showCrossSection) },
+      { id: "tool-xsec", keywords: "section slice 截面 剖面", labelZh: "打开/关闭 2D/3D 截面图", labelEn: "Toggle Cross-Section Panel", categoryZh: "工具", categoryEn: "Tools", run: () => {
+        const next = !ps().showCrossSection;
+        if (next) {
+          if (!useGlobalStore.getState().isFlat && ps().plotType !== "volume") {
+            ps().setPlotType("volume");
+            ps().setUseOrtho(false);
+          }
+          ps().selectCrossSectionAxis(ps().crossSectionAxis === "transect" ? "y" : ps().crossSectionAxis);
+          ps().setShowCrossSection(true);
+        } else {
+          ps().closeCrossSection();
+        }
+      } },
       { id: "tool-ts", keywords: "ts t-s diagram mld 温盐 混合层", labelZh: "打开温盐图（T-S Diagram）与混合层分析", labelEn: "Open T-S Diagram & MLD Analysis", categoryZh: "工具", categoryEn: "Tools", run: () => { ps().setShowOceanPanel(true); ps().setOceanPanelTab("ts"); } },
       { id: "tool-grid", keywords: "grid table array 表格 矩阵 数值", labelZh: "原始数组表格", labelEn: "Array Grid", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowArrayGrid(true) },
       { id: "tool-split", keywords: "split compare side 分屏 并排 对比", labelZh: "打开分屏并排对比视图", labelEn: "Open Split-View Comparison", categoryZh: "工具", categoryEn: "Tools", run: () => ps().setShowSplitCompare(true) },

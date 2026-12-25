@@ -1,0 +1,375 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/shallow";
+import { ChevronLeft, ChevronRight, Clock, Layers, Pause, Play, Files } from "lucide-react";
+import { invalidate } from "@react-three/fiber";
+import { Slider } from "@/components/ui";
+import { useGlobalStore } from "@/stores/GlobalStore";
+import { usePlotStore } from "@/stores/PlotStore";
+import { useZarrStore } from "@/stores/ZarrStore";
+import { useAxisIndices } from "@/hooks";
+import { useLanguageStore } from "@/lib/i18n";
+import { detectVolumeAxisLayout } from "@/lib/axisOrientation";
+import { decodeCFTime } from "@/lib/oceanAnalytics";
+import { coarsenFlatArray, parseLoc } from "@/lib/helpers";
+
+function formatStepLabel(
+  value: number | undefined,
+  unit: string | undefined,
+  isTime: boolean,
+  isDepth: boolean,
+  idx: number
+): string {
+  if (value === undefined || !Number.isFinite(value)) return `#${idx + 1}`;
+  if (isTime && (unit ?? "").toLowerCase().includes("since")) {
+    const decoded = decodeCFTime([value], unit)?.[0];
+    if (decoded?.label) return decoded.label;
+  }
+  if (isDepth) {
+    const absV = Math.abs(value);
+    const numStr = absV >= 100 ? value.toFixed(0) : absV >= 10 ? value.toFixed(1) : value.toFixed(2);
+    const rawUnit = (unit ?? "").trim();
+    const low = rawUnit.toLowerCase();
+    const cleanUnit =
+      !rawUnit || low.includes("since")
+        ? "m"
+        : /^met(re|er)s?$/.test(low)
+          ? "m"
+          : rawUnit;
+    return `${numStr} ${cleanUnit}`;
+  }
+  return parseLoc(value, unit, true);
+}
+
+/**
+ * Sleek macOS-style floating bottom Layer / Time / Depth / Multi-file scrubber.
+ * - On Flat & Sphere views: scrubs the active 3D GPU texture slice instantly (0 refetch, 60 FPS).
+ * - On 4D datasets & Multi-file merged time series: provides lazy single-step switching for
+ *   collapsed dimensions (e.g. time across 120 merged NetCDF files) without loading all files into RAM.
+ */
+export const LayerBar: React.FC = () => {
+  const zh = useLanguageStore((s) => s.language === "zh");
+  const { plotOn, dataShape, dimArrays, dimNames, dimUnits, axisDimArrays, variable, zMeta } =
+    useGlobalStore(
+      useShallow((s) => ({
+        plotOn: s.plotOn,
+        dataShape: s.dataShape,
+        dimArrays: s.dimArrays,
+        dimNames: s.dimNames,
+        dimUnits: s.dimUnits,
+        axisDimArrays: s.axisDimArrays,
+        variable: s.variable,
+        zMeta: s.zMeta,
+      }))
+    );
+
+  const { plotType, animProg, zSlice, coarsen, kernel, animate, activeFilePaths, setAnimProg, setAnimate } =
+    usePlotStore(
+      useShallow((s) => ({
+        plotType: s.plotType,
+        animProg: s.animProg,
+        zSlice: s.zSlice,
+        coarsen: s.coarsen,
+        kernel: s.kernel,
+        animate: s.animate,
+        activeFilePaths: s.activeFilePaths,
+        setAnimProg: s.setAnimProg,
+        setAnimate: s.setAnimate,
+      }))
+    );
+
+  const { ndSlices, axisMapping, ReFetch, setNdSlices } = useZarrStore(
+    useShallow((s) => ({
+      ndSlices: s.ndSlices,
+      axisMapping: s.axisMapping,
+      ReFetch: s.ReFetch,
+      setNdSlices: s.setNdSlices,
+    }))
+  );
+
+  const { zIdx } = useAxisIndices();
+  const [fps] = useState(6);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stepRef = useRef(0);
+
+  // Active loaded 3D Z axis (instant GPU switching on Flat/Sphere)
+  const zValues = useMemo(() => {
+    const raw = axisDimArrays[zIdx] ?? dimArrays[zIdx];
+    if (!raw || raw.length === 0) return [];
+    const sliced = Array.from(raw).slice(zSlice[0], zSlice[1] ?? undefined);
+    if (coarsen && kernel?.kernelDepth > 1) {
+      return Array.from(coarsenFlatArray(sliced, kernel.kernelDepth));
+    }
+    return sliced;
+  }, [axisDimArrays, dimArrays, zIdx, zSlice, coarsen, kernel?.kernelDepth]);
+
+  const zDimName = dimNames[zIdx] ?? "";
+  const zDimUnit = dimUnits[zIdx] ?? "";
+  const zLayout = detectVolumeAxisLayout(zDimName, zDimUnit);
+  const isZTime = zLayout === "time";
+  const isZDepth = zLayout === "depth";
+  const loadedZCount = dataShape.length >= 3 ? dataShape[0] : 1;
+  const hasZLayers =
+    plotType !== "volume" &&
+    dataShape.length >= 3 &&
+    loadedZCount > 1 &&
+    zValues.length > 1;
+
+  // Collapsed 4D / Multi-file dimensions (not currently mapped to x, y, z and length > 1)
+  const collapsedDims = useMemo(() => {
+    const meta = (zMeta as any[])?.find((m) => m?.name === variable);
+    const fullShape: number[] = Array.isArray(meta?.shape) ? meta.shape : [];
+    const rank = fullShape.length || dimNames.length;
+    if (rank < 3) return [];
+
+    // Resolve active x, y, z indices exactly like GetArray.ts
+    const mapped = [axisMapping.x, axisMapping.y, axisMapping.z].map((v) =>
+      Number.isInteger(v) && v >= 0 && v < rank ? v : -1
+    );
+    const free = Array.from({ length: rank }, (_, i) => rank - 1 - i).filter(
+      (i) => !mapped.includes(i)
+    );
+    const active = mapped.map((m) => (m >= 0 ? m : free.shift() ?? -1));
+
+    const extras: {
+      dimIdx: number;
+      name: string;
+      unit: string;
+      length: number;
+      values: ArrayLike<number>;
+      curIdx: number;
+      isTime: boolean;
+      isDepth: boolean;
+    }[] = [];
+
+    for (let d = 0; d < rank; d++) {
+      if (active.includes(d)) continue;
+      const len = fullShape[d] ?? dimArrays[d]?.length ?? 0;
+      if (len <= 1) continue;
+      const name = dimNames[d] ?? `dim${d}`;
+      const unit = dimUnits[d] ?? "";
+      const layout = detectVolumeAxisLayout(name, unit);
+      const sl = ndSlices?.[d];
+      const curIdx = Array.isArray(sl)
+        ? Math.max(0, Math.min(len - 1, sl[0] ?? 0))
+        : typeof sl === "number"
+          ? Math.max(0, Math.min(len - 1, sl))
+          : 0;
+      extras.push({
+        dimIdx: d,
+        name,
+        unit,
+        length: len,
+        values: dimArrays[d] ?? [],
+        curIdx,
+        isTime: layout === "time",
+        isDepth: layout === "depth",
+      });
+    }
+    return extras;
+  }, [zMeta, variable, dimNames, dimUnits, dimArrays, axisMapping, ndSlices]);
+
+  const isMultiFile = activeFilePaths.length > 1;
+  const visible = plotOn && (hasZLayers || collapsedDims.length > 0);
+
+  // Publish visibility so PointProbe cleanly stacks above LayerBar
+  useEffect(() => {
+    usePlotStore.setState({ layerBarVisible: visible });
+    return () => {
+      usePlotStore.setState({ layerBarVisible: false });
+    };
+  }, [visible]);
+
+  const maxZIdx = Math.max(0, zValues.length - 1);
+  const curZIdx = Math.max(0, Math.min(maxZIdx, Math.round(animProg * maxZIdx)));
+  stepRef.current = curZIdx;
+
+  // Lightweight playback loop when user clicks Play on LayerBar
+  useEffect(() => {
+    if (!animate || !hasZLayers) {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      return;
+    }
+    const ms = Math.max(80, Math.round(1000 / fps));
+    timerRef.current = setInterval(() => {
+      const next = (stepRef.current + 1) % Math.max(1, maxZIdx + 1);
+      stepRef.current = next;
+      setAnimProg(maxZIdx > 0 ? next / maxZIdx : 0);
+      invalidate();
+    }, ms);
+    return () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [animate, hasZLayers, maxZIdx, fps, setAnimProg]);
+
+  if (!visible) return null;
+
+  const setZIdx = (idx: number) => {
+    const clamped = Math.max(0, Math.min(maxZIdx, idx));
+    stepRef.current = clamped;
+    setAnimProg(maxZIdx > 0 ? clamped / maxZIdx : 0);
+    invalidate();
+  };
+
+  const setCollapsedStep = (dimIdx: number, nextIdx: number, length: number) => {
+    const clamped = Math.max(0, Math.min(length - 1, nextIdx));
+    const meta = (zMeta as any[])?.find((m) => m?.name === variable);
+    const fullShape: number[] = Array.isArray(meta?.shape) ? meta.shape : [];
+    const rank = Math.max(fullShape.length, dimNames.length, ndSlices.length);
+    const nextSlices: [number, number][] = Array.from({ length: rank }, (_, i) => {
+      const existing = ndSlices[i];
+      if (Array.isArray(existing)) return [existing[0], existing[1]];
+      if (typeof existing === "number") return [existing, existing + 1];
+      return [0, fullShape[i] ?? 1];
+    });
+    nextSlices[dimIdx] = [clamped, clamped + 1];
+    setAnimate(false);
+    setNdSlices(nextSlices);
+    ReFetch();
+  };
+
+  const zLabel = formatStepLabel(zValues[curZIdx], zDimUnit, isZTime, isZDepth, curZIdx);
+  const zKindText = isZTime ? (zh ? "时间" : "Time") : isZDepth ? (zh ? "深度" : "Depth") : zDimName || (zh ? "层" : "Layer");
+
+  return (
+    <div
+      className="fixed bottom-[56px] left-1/2 -translate-x-1/2 z-[56] flex items-center gap-2.5 max-w-[calc(100vw-240px)] rounded-full border border-border/60 bg-popover/85 backdrop-blur-2xl px-3 py-1.5 text-[11px] text-popover-foreground shadow-xl select-none transition-all duration-200"
+      onClick={(e) => e.stopPropagation()}
+    >
+      {/* Active GPU Z-layer scrubber (instant 60 FPS on Flat & Sphere) */}
+      {hasZLayers && (
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="inline-flex items-center gap-1 text-muted-foreground font-medium shrink-0">
+            {isZTime ? <Clock className="size-3.5 text-sky-400" /> : <Layers className="size-3.5 text-sky-400" />}
+            <span className="hidden sm:inline">{zKindText}</span>
+          </span>
+
+          <div className="inline-flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => { setAnimate(false); setZIdx(curZIdx - 1); }}
+              disabled={curZIdx <= 0}
+              className="size-6 rounded-full inline-flex items-center justify-center hover:bg-muted disabled:opacity-35 cursor-pointer transition-colors"
+              title={zh ? "上一层" : "Previous layer"}
+            >
+              <ChevronLeft className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setAnimate(!animate)}
+              className="size-6 rounded-full inline-flex items-center justify-center bg-primary/15 hover:bg-primary/25 text-primary cursor-pointer transition-colors"
+              title={animate ? (zh ? "暂停" : "Pause") : (zh ? "播放" : "Play")}
+            >
+              {animate ? <Pause className="size-3" /> : <Play className="size-3 translate-x-[0.5px]" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setAnimate(false); setZIdx(curZIdx + 1); }}
+              disabled={curZIdx >= maxZIdx}
+              className="size-6 rounded-full inline-flex items-center justify-center hover:bg-muted disabled:opacity-35 cursor-pointer transition-colors"
+              title={zh ? "下一层" : "Next layer"}
+            >
+              <ChevronRight className="size-3.5" />
+            </button>
+          </div>
+
+          <Slider
+            value={[curZIdx]}
+            min={0}
+            max={maxZIdx}
+            step={1}
+            className="w-28 sm:w-44 md:w-52 shrink-0"
+            onValueChange={(vals: number[]) => {
+              const v = Array.isArray(vals) ? vals[0] : 0;
+              setAnimate(false);
+              setZIdx(v);
+            }}
+          />
+
+          <span className="font-mono tabular-nums font-semibold text-foreground whitespace-nowrap">
+            {zLabel}
+          </span>
+          <span className="font-mono tabular-nums text-[10px] text-muted-foreground whitespace-nowrap">
+            {curZIdx + 1}/{zValues.length}
+          </span>
+        </div>
+      )}
+
+      {/* Collapsed 4D / Multi-file merged time dimension (lazy single-step loader) */}
+      {collapsedDims.map((d, idx) => {
+        const label = formatStepLabel(d.values[d.curIdx], d.unit, d.isTime, d.isDepth, d.curIdx);
+        const kind = d.isTime ? (zh ? "时间" : "Time") : d.isDepth ? (zh ? "深度" : "Depth") : d.name;
+        const showMultiBadge = isMultiFile && (d.isTime || idx === 0);
+        return (
+          <React.Fragment key={d.dimIdx}>
+            {(hasZLayers || idx > 0) && <span className="h-4 w-px bg-border/70 shrink-0" />}
+            <div
+              className="flex items-center gap-1.5 shrink-0"
+              title={
+                showMultiBadge
+                  ? zh
+                    ? `多文件虚拟合并（${activeFilePaths.length} 个文件）：按需懒加载当前时间步，避免占用全量内存`
+                    : `Virtual multi-file merge (${activeFilePaths.length} files): lazy single-step fetch`
+                  : undefined
+              }
+            >
+              {showMultiBadge && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-medium text-sky-400 whitespace-nowrap">
+                  <Files className="size-3" />
+                  {zh ? `多文件·${activeFilePaths.length}` : `${activeFilePaths.length} files`}
+                </span>
+              )}
+              <span className="text-muted-foreground font-medium whitespace-nowrap">{kind}</span>
+              <button
+                type="button"
+                onClick={() => setCollapsedStep(d.dimIdx, d.curIdx - 1, d.length)}
+                disabled={d.curIdx <= 0}
+                className="size-6 rounded-full inline-flex items-center justify-center hover:bg-muted disabled:opacity-35 cursor-pointer transition-colors"
+                title={zh ? "上一步（懒加载）" : "Previous step"}
+              >
+                <ChevronLeft className="size-3.5" />
+              </button>
+              <select
+                value={d.curIdx}
+                onChange={(e) => setCollapsedStep(d.dimIdx, Number(e.target.value), d.length)}
+                className="h-6 rounded-full bg-muted/70 border border-border/50 px-2 text-[10.5px] font-mono tabular-nums text-foreground outline-none cursor-pointer max-w-[130px]"
+                aria-label={kind}
+              >
+                {d.length <= 240 ? (
+                  Array.from({ length: d.length }, (_, k) => (
+                    <option key={k} value={k}>
+                      {formatStepLabel(d.values[k], d.unit, d.isTime, d.isDepth, k)}
+                    </option>
+                  ))
+                ) : (
+                  <option value={d.curIdx}>
+                    {label} ({d.curIdx + 1}/{d.length})
+                  </option>
+                )}
+              </select>
+              <button
+                type="button"
+                onClick={() => setCollapsedStep(d.dimIdx, d.curIdx + 1, d.length)}
+                disabled={d.curIdx >= d.length - 1}
+                className="size-6 rounded-full inline-flex items-center justify-center hover:bg-muted disabled:opacity-35 cursor-pointer transition-colors"
+                title={zh ? "下一步（懒加载）" : "Next step"}
+              >
+                <ChevronRight className="size-3.5" />
+              </button>
+              <span className="font-mono tabular-nums text-[10px] text-muted-foreground whitespace-nowrap">
+                {d.curIdx + 1}/{d.length}
+              </span>
+            </div>
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+};

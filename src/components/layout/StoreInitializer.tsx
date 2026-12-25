@@ -257,7 +257,20 @@ function StoreInitializerInner() {
 					case "tool-meta": ps.setShowMetaModal(true); break;
 					case "tool-cmd": ps.setShowCommandPalette(true); break;
 					case "tool-ts": ps.setShowOceanPanel(true); ps.setOceanPanelTab("ts"); break;
-					case "tool-section": ps.setShowCrossSection(!ps.showCrossSection); break;
+					case "tool-section": {
+						const next = !ps.showCrossSection;
+						if (next) {
+							if (!useGlobalStore.getState().isFlat && ps.plotType !== "volume") {
+								ps.setPlotType("volume");
+								ps.setUseOrtho(false);
+							}
+							ps.selectCrossSectionAxis(ps.crossSectionAxis === "transect" ? "y" : ps.crossSectionAxis);
+							ps.setShowCrossSection(true);
+						} else {
+							ps.closeCrossSection();
+						}
+						break;
+					}
 				}
 			});
 			if (typeof offA === "function") cleanups.push(offA);

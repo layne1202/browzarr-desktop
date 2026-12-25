@@ -25,11 +25,12 @@ function fmtDimLabel(label: string): string {
 export const PointProbe = () => {
   const zh = useLanguageStore((s) => s.language === "zh");
   const borderCompatible = useGlobalStore((s) => s.borderCompatible);
-  const { probeInfo, probePinned, unitConversion, setProbePinned, setProbeInfo } = usePlotStore(
+  const { probeInfo, probePinned, unitConversion, layerBarVisible, setProbePinned, setProbeInfo } = usePlotStore(
     useShallow((s) => ({
       probeInfo: s.probeInfo,
       probePinned: s.probePinned,
       unitConversion: s.unitConversion,
+      layerBarVisible: s.layerBarVisible,
       setProbePinned: s.setProbePinned,
       setProbeInfo: s.setProbeInfo,
     }))
@@ -63,7 +64,9 @@ export const PointProbe = () => {
 
   return (
     <div
-      className="fixed bottom-12 left-1/2 -translate-x-1/2 z-[64] flex items-center gap-2.5 rounded-full border border-border/85 bg-popover/95 backdrop-blur-xl px-3.5 py-1.5 text-[11px] text-popover-foreground shadow-xl select-none transition-all"
+      className={`fixed left-1/2 -translate-x-1/2 z-[64] flex items-center gap-2.5 rounded-full border border-border/65 bg-popover/88 backdrop-blur-2xl px-3.5 py-1.5 text-[11px] text-popover-foreground shadow-xl select-none transition-all duration-200 ${
+        layerBarVisible ? "bottom-[104px]" : "bottom-[56px]"
+      }`}
       onClick={(e) => e.stopPropagation()}
     >
       <span className={`inline-flex items-center gap-1 font-mono tabular-nums font-medium ${probePinned ? "text-primary" : "text-foreground"}`}>

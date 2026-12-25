@@ -79,6 +79,7 @@ type PlotState ={
   showSplitCompare: boolean;
   showPythonExportModal: boolean;
   showVectorOverlay: boolean;
+  layerBarVisible: boolean;
   vectorMode: 'arrows' | 'streamlines';
   vectorUName: string | null;
   vectorVName: string | null;
@@ -335,6 +336,7 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   showSplitCompare: false,
   showPythonExportModal: false,
   showVectorOverlay: false,
+  layerBarVisible: false,
   vectorMode: 'arrows',
   vectorUName: null,
   vectorVName: null,
