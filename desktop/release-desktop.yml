@@ -1,7 +1,14 @@
-# GitHub Actions matrix workflow template to build Windows & macOS installers.
-# To enable cloud macOS DMG builds: run `gh auth refresh -s workflow`, then copy this file
-# to `.github/workflows/release-desktop.yml` and push a tag like `v0.10.0`.
-name: Build Browzarr Desktop (Windows & macOS)
+# GitHub Actions matrix workflow to build native installers for:
+#   - Windows x64 (NSIS installer: Browzarr-Setup-<version>-x64.exe)
+#   - macOS Apple Silicon arm64 (Browzarr-<version>-mac-arm64.dmg)
+#   - macOS Intel x64 (Browzarr-<version>-mac-x64.dmg)
+#
+# Usage:
+#   1. Run `gh auth refresh -s workflow` locally (or upload this file via GitHub Web UI)
+#      and save it at `.github/workflows/release-desktop.yml`.
+#   2. Go to GitHub -> Actions -> "Build Browzarr Desktop" -> "Run workflow".
+#   3. Download the .dmg / .exe artifacts when the job finishes (~6-10 min).
+name: Build Browzarr Desktop
 
 on:
   workflow_dispatch:
@@ -15,12 +22,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            platform_cmd: npm run dist:win
-          - os: macos-14
-            platform_cmd: npm run dist:mac
+          - id: win-x64
+            os: windows-latest
+            pkg_cmd: npx electron-builder --win nsis --x64 --publish never
+          - id: mac-arm64
+            os: macos-15
+            pkg_cmd: npx electron-builder --mac dmg --arm64 --publish never
+          - id: mac-x64
+            os: macos-15-intel
+            pkg_cmd: npx electron-builder --mac dmg --x64 --publish never
 
     runs-on: ${{ matrix.os }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
     steps:
       - uses: actions/checkout@v4
 
@@ -32,31 +47,34 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Python backend deps & PyInstaller
+      - name: Install Python backend dependencies & PyInstaller
         run: |
           python -m pip install --upgrade pip
           python -m pip install numpy netCDF4 cftime pyinstaller
 
-      - name: Build standalone native NetCDF backend binary
+      - name: Build native standalone NetCDF backend binary
         working-directory: desktop
-        run: python build_backend.py
+        run: |
+          python build_backend.py
+          if [ "${{ runner.os }}" != "Windows" ]; then chmod +x backend/bin/nc_server; fi
+        shell: bash
 
       - name: Build Next.js static frontend
         run: |
           npm install
           npm run build
 
-      - name: Package Electron installers
+      - name: Package Electron installer
         working-directory: desktop
         run: |
           npm install
-          ${{ matrix.platform_cmd }}
+          ${{ matrix.pkg_cmd }}
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: browzarr-desktop-${{ matrix.os }}
+          name: browzarr-desktop-${{ matrix.id }}
           path: |
             desktop/dist/*.exe
             desktop/dist/*.dmg
-            desktop/dist/*.zip
+            desktop/dist/*.blockmap
