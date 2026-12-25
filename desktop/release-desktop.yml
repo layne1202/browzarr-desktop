@@ -1,14 +1,14 @@
 # GitHub Actions matrix workflow to build native installers for:
-#   - Windows x64 (NSIS installer: Browzarr-Setup-<version>-x64.exe)
-#   - macOS Apple Silicon arm64 (Browzarr-<version>-mac-arm64.dmg)
-#   - macOS Intel x64 (Browzarr-<version>-mac-x64.dmg)
+#   - Windows x64 (NSIS installer: Pelagic-Setup-<version>-x64.exe)
+#   - macOS Apple Silicon arm64 (Pelagic-<version>-mac-arm64.dmg)
+#   - macOS Intel x64 (Pelagic-<version>-mac-x64.dmg)
 #
 # Usage:
 #   1. Run `gh auth refresh -s workflow` locally (or upload this file via GitHub Web UI)
 #      and save it at `.github/workflows/release-desktop.yml`.
-#   2. Go to GitHub -> Actions -> "Build Browzarr Desktop" -> "Run workflow".
+#   2. Go to GitHub -> Actions -> "Build Pelagic" -> "Run workflow".
 #   3. Download the .dmg / .exe artifacts when the job finishes (~6-10 min).
-name: Build Browzarr Desktop
+name: Build Pelagic
 
 on:
   workflow_dispatch:
@@ -73,7 +73,7 @@ jobs:
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: browzarr-desktop-${{ matrix.id }}
+          name: pelagic-${{ matrix.id }}
           path: |
             desktop/dist/*.exe
             desktop/dist/*.dmg

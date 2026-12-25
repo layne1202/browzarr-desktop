@@ -149,7 +149,7 @@ export function isNativeBackendAvailable(): boolean {
 export async function loadNativeNetCDF(filePath: string, explicitToken?: string): Promise<boolean> {
   const { setStatus } = useGlobalStore.getState();
   const token = getToken(explicitToken);
-  if (!token) throw new Error('Browzarr Desktop native backend token is missing');
+  if (!token) throw new Error('Pelagic native backend token is missing');
 
   const fileName = filePath.split(/[\\/]/).pop() || 'dataset.nc';
   setStatus('Loading...');
@@ -213,7 +213,7 @@ export async function loadNativeNetCDF(filePath: string, explicitToken?: string)
       openVariables: true,
     });
     useZarrStore.setState({ useNC: true, useGT: false, ncModule: client });
-    getDesktopBridge()?.setTitle?.(`${data.fileName} — Browzarr`);
+    getDesktopBridge()?.setTitle?.(`${data.fileName} — Pelagic`);
     return true;
   } catch (error) {
     console.error(`Failed to open native NetCDF file "${fileName}":`, error);
@@ -230,7 +230,7 @@ export async function loadMultiNativeNetCDF(filePaths: string[], explicitToken?:
   if (filePaths.length === 1) return loadNativeNetCDF(filePaths[0], explicitToken);
   const { setStatus } = useGlobalStore.getState();
   const token = getToken(explicitToken);
-  if (!token) throw new Error('Browzarr Desktop native backend token is missing');
+  if (!token) throw new Error('Pelagic native backend token is missing');
 
   setStatus(`Opening ${filePaths.length} NetCDF files...`);
   try {
@@ -291,7 +291,7 @@ export async function loadMultiNativeNetCDF(filePaths: string[], explicitToken?:
       openVariables: true,
     });
     useZarrStore.setState({ useNC: true, useGT: false, ncModule: client });
-    getDesktopBridge()?.setTitle?.(`${data.fileName} — Browzarr`);
+    getDesktopBridge()?.setTitle?.(`${data.fileName} — Pelagic`);
     return true;
   } catch (error) {
     console.error('Failed to open multi NetCDF files:', error);

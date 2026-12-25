@@ -9,8 +9,8 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "Browzarr",
-  description: "A browser-based visualization toolkit for exploring and analyzing Zarr data stores",
+  title: "Pelagic",
+  description: "A WebGPU desktop visualization toolkit for exploring and analyzing multidimensional NetCDF and Zarr datasets",
 };
 
 export default function RootLayout({

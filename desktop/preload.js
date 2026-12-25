@@ -35,7 +35,7 @@ contextBridge.exposeInMainWorld("browzarrDesktop", {
   openMultiFileDialog: () => ipcRenderer.invoke("browzarr:open-multi-dialog"),
   openProjectDialog: () => ipcRenderer.invoke("browzarr:open-project-dialog"),
   saveFileDialog: (opts) => ipcRenderer.invoke("browzarr:save-file-dialog", opts),
-  setTitle: (title) => ipcRenderer.send("browzarr:set-title", String(title || "Browzarr")),
+  setTitle: (title) => ipcRenderer.send("browzarr:set-title", String(title || "Pelagic")),
   onOpenFile: (callback) => {
     if (typeof callback !== "function") return () => {};
     listeners.file.add(callback);

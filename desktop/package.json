@@ -1,9 +1,9 @@
 {
-  "name": "browzarr-desktop",
+  "name": "pelagic",
   "version": "0.10.0",
-  "description": "Browzarr Desktop — Native NetCDF4/HDF5 + WebGPU 3D Scientific Dataset Viewer (Co-author: layne1202, based on EarthyScience/Browzarr)",
+  "description": "Pelagic — Native NetCDF4/HDF5 + WebGPU 3D Scientific Dataset Viewer by layne",
   "main": "main.js",
-  "author": "layne1202 (based on EarthyScience/Browzarr)",
+  "author": "layne",
   "scripts": {
     "start": "electron .",
     "build:backend": "python build_backend.py",
@@ -12,8 +12,8 @@
     "dist:mac": "electron-builder --mac dmg zip"
   },
   "build": {
-    "appId": "io.browzarr.desktop",
-    "productName": "Browzarr",
+    "appId": "com.layne.pelagic",
+    "productName": "Pelagic",
     "artifactName": "${productName}-${version}-${os}-${arch}-${target}.${ext}",
     "directories": {
       "output": "dist"
@@ -47,8 +47,8 @@
       },
       {
         "ext": ["bzproj"],
-        "name": "Browzarr Workspace Project",
-        "description": "Browzarr Desktop Project",
+        "name": "Pelagic Workspace Project",
+        "description": "Pelagic Project",
         "role": "Editor"
       }
     ],
@@ -64,9 +64,9 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Browzarr Desktop",
+      "shortcutName": "Pelagic",
       "deleteAppDataOnUninstall": false,
-      "artifactName": "Browzarr-Setup-${version}-x64.exe"
+      "artifactName": "Pelagic-Setup-${version}-x64.exe"
     },
     "mac": {
       "icon": "assets/icon.png",
@@ -77,7 +77,7 @@
       ]
     },
     "dmg": {
-      "artifactName": "Browzarr-${version}-mac-${arch}.dmg"
+      "artifactName": "Pelagic-${version}-mac-${arch}.dmg"
     }
   },
   "devDependencies": {

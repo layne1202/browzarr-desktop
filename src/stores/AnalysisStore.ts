@@ -1,6 +1,6 @@
 
 import { create } from "zustand";
-const ESDC = 'https://s3.bgc-jena.mpg.de:9000/esdl-esdc-v3.0.2/esdc-16d-2.5deg-46x72x1440-3.0.2.zarr'
+const DEFAULT_STORE = '';
 
 type AnalysisState = {
   analysisMode: boolean;
@@ -46,7 +46,7 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
   variable2: undefined,
   valueScalesOrig: null,
   analysisArray: new Uint8Array(1),
-  analysisStore: ESDC,
+  analysisStore: DEFAULT_STORE,
   analysisDim: null,
   analysisShape: [],
   customShader: undefined,

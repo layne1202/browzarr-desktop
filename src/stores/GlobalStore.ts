@@ -2,7 +2,7 @@
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
 import * as THREE from 'three';
 
-const ESDC = 'https://s3.bgc-jena.mpg.de:9000/esdl-esdc-v3.0.2/esdc-16d-2.5deg-46x72x1440-3.0.2.zarr'
+const DEFAULT_STORE = '';
 
 interface Coord {
     name: string; 
@@ -129,7 +129,7 @@ const createStore = () => create<StoreState>((set, get) => ({
   dimCoords: {},
   plotDim: 0,
   flipY: false,
-  initStore: ESDC,
+  initStore: DEFAULT_STORE,
   storeFromURL: false,
   variable: undefined,
   variable2: undefined,

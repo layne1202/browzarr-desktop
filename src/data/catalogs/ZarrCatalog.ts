@@ -1,17 +1,5 @@
 export const ZARR_CATALOG = [
   {
-    key: 'seasfire',
-    label: 'SeasFire Cube',
-    subtitle: 'A Global Dataset for Seasonal Fire Modeling in the Earth System',
-    store: 'https://s3.bgc-jena.mpg.de:9000/misc/seasfire_rechunked.zarr',
-  },
-  {
-    key: 'ESDC',
-    label: 'ESDC',
-    subtitle: 'Earth System Data Cube v3.0.2',
-    store: 'https://s3.bgc-jena.mpg.de:9000/esdl-esdc-v3.0.2/esdc-16d-2.5deg-46x72x1440-3.0.2.zarr',
-  },
-  {
     key: 'precipitation',
     label: 'Precipitation (EC-Earth3P-HR)',
     subtitle: 'Precipitation data from EC-Earth3P-HR highresSST-present',

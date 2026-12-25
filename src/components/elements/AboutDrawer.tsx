@@ -17,13 +17,13 @@ export default function LogoDrawer() {
                 size="icon"
                 className="cursor-pointer"
                 tabIndex={0}
-                title="About Browzarr"
+                title="About Pelagic"
               >
-                <Image src={logo} alt="browzarr" width={32} height={32} />
+                <Image src={logo} alt="Pelagic" width={32} height={32} />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right" align="start">
-              <span>About Browzarr</span>
+              <span>About Pelagic</span>
             </TooltipContent>
           </Tooltip>
         </div>

@@ -180,7 +180,8 @@ export const ParameterExport = () => {
 			const {cameraPosition} = usePlotStore.getState();
 			if (cameraPosition) params.set('cameraPosition', JSON.stringify(cameraPosition));
 		}
-		return `https://browzarr.io/latest/?${params.toString()}`;
+		const origin = typeof window !== 'undefined' ? window.location.origin : '';
+		return `${origin}/?${params.toString()}`;
     }
 
 	const copyToClipboard = async (e: React.MouseEvent<HTMLButtonElement>, text:string) => {

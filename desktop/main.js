@@ -28,7 +28,7 @@ function fetchJson(url, timeoutMs = 8000) {
       url,
       {
         headers: {
-          "User-Agent": `Browzarr-Desktop/${app.getVersion()}`,
+          "User-Agent": `Pelagic/${app.getVersion()}`,
           Accept: "application/vnd.github+json",
         },
         timeout: timeoutMs,
@@ -225,7 +225,7 @@ function startBackend() {
   return new Promise((resolvePromise, rejectPromise) => {
     const { outDir, bundledBin, serverPy } = getBackendPaths();
     if (!fs.existsSync(outDir)) {
-      rejectPromise(new Error(`Browzarr frontend bundle not found: ${outDir}`));
+      rejectPromise(new Error(`Pelagic frontend bundle not found: ${outDir}`));
       return;
     }
 
@@ -326,7 +326,7 @@ function createWindow(initialFile = null) {
     minHeight: 640,
     show: false,
     backgroundColor: "#14161a",
-    title: "Browzarr Desktop",
+    title: "Pelagic",
     icon: getWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -365,7 +365,7 @@ function createWindow(initialFile = null) {
         }
       } else {
         addRecentFile(initialFile);
-        win.setTitle(`${path.basename(initialFile)} — Browzarr`);
+        win.setTitle(`${path.basename(initialFile)} — Pelagic`);
       }
     }
   });
@@ -414,9 +414,9 @@ async function promptOpenMultiFiles(win) {
 async function promptOpenProject(win) {
   const target = win || BrowserWindow.getFocusedWindow() || windows.values().next().value;
   const res = await dialog.showOpenDialog(target, {
-    title: "打开 Browzarr 工程文件 (.bzproj)",
+    title: "打开 Pelagic 工程文件 (.bzproj)",
     properties: ["openFile"],
-    filters: [{ name: "Browzarr 工程文件", extensions: ["bzproj", "json"] }],
+    filters: [{ name: "Pelagic 工程文件", extensions: ["bzproj", "json"] }],
   });
   if (res.canceled || !res.filePaths.length) return null;
   try {
@@ -551,17 +551,16 @@ function buildAppMenu() {
           click: () => checkForUpdates(),
         },
         {
-          label: "关于 Browzarr Desktop",
+          label: "关于 Pelagic",
           click: () => {
             dialog.showMessageBox({
               type: "info",
-              title: "关于 Browzarr Desktop",
-              message: `Browzarr Desktop v${app.getVersion()}`,
+              title: "关于 Pelagic",
+              message: `Pelagic v${app.getVersion()}`,
               detail:
-                "合著者：layne1202\n" +
+                "作者：layne\n" +
                 "仓库：https://github.com/layne1202/browzarr-desktop\n\n" +
-                "基于 EarthyScience/Browzarr v0.9 (Jeran Poehls, Apache-2.0) " +
-                "与独立原生 netCDF4/HDF5 后端构建。",
+                "© 2026 layne · 基于 WebGPU 与独立原生 netCDF4/HDF5 后端构建。",
             });
           },
         },
@@ -656,7 +655,7 @@ if (!gotLock) {
       await startBackend();
     } catch (err) {
       logError(`backend ERROR: ${err?.stack || err}`);
-      dialog.showErrorBox("Browzarr 启动失败", err instanceof Error ? err.message : String(err));
+      dialog.showErrorBox("Pelagic 启动失败", err instanceof Error ? err.message : String(err));
       app.quit();
       return;
     }
