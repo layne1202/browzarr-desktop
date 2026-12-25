@@ -14,6 +14,7 @@ import { useLanguageStore } from "@/lib/i18n";
 import { detectVolumeAxisLayout } from "@/lib/axisOrientation";
 import { decodeCFTime } from "@/lib/oceanAnalytics";
 import { coarsenFlatArray, parseLoc } from "@/lib/helpers";
+import { prefetchMultiFileSlice } from "@/data/zarr/GetArray";
 
 function formatStepLabel(
   value: number | undefined,
@@ -260,6 +261,14 @@ export const LayerBar: React.FC = () => {
       return;
     }
     const delayMs = Math.max(120, Math.round(1000 / Math.max(1, fps)));
+    // Lookahead prefetch: warm next 2 merged time frames in background while current frame displays
+    const prefetch1 = (dim.curIdx + 1) % dim.length;
+    const prefetch2 = (dim.curIdx + 2) % dim.length;
+    prefetchMultiFileSlice(dim.dimIdx, prefetch1).then(() => {
+      if (dim.length > 2 && prefetch2 !== prefetch1) {
+        prefetchMultiFileSlice(dim.dimIdx, prefetch2);
+      }
+    });
     mfTimerRef.current = setTimeout(() => {
       const next = (dim.curIdx + 1) % dim.length;
       setCollapsedStep(dim.dimIdx, next, dim.length, false);

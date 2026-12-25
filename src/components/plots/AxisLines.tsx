@@ -396,12 +396,7 @@ const CubeAxis = ({flipX, flipY, flipDown}: {flipX: boolean, flipY: boolean, fli
     const hx = shape.x / 2;
     const hy = shape.z / 2;
     const hz = shape.y / 2;
-    const { centralLon, is360Deg } = usePlotStore.getState();
-    const xArr = dimSlices[2];
-    const isGlobalVolLon = Boolean(xArr && xArr.length >= 2 && (is360Deg || Math.abs(Number(xArr[xArr.length - 1]) - Number(xArr[0])) >= 350));
-    const xNiceAll = isGlobalVolLon
-      ? buildCenteredLonTicks(centralLon ?? 160, xResolution)
-      : buildNiceTicks(xArr, xResolution, axisDimUnits[xIdx]);
+    const xNiceAll = buildNiceTicks(dimSlices[2], xResolution, axisDimUnits[xIdx]);
     const zNiceAll = buildNiceTicks(dimSlices[1], yResolution, axisDimUnits[yIdx]);
     const tNiceAll = buildDepthLayerTicks(dimSlices[0], zResolution, axisDimUnits[zIdx], flipDepthZ);
     const xLo = (xRange[0] + 1) / 2, xHi = (xRange[1] + 1) / 2;
@@ -416,7 +411,7 @@ const CubeAxis = ({flipX, flipY, flipDown}: {flipX: boolean, flipY: boolean, fli
     const safeIdx = (len: number, frac: number) => Math.max(0, Math.min(len - 1, Math.round(frac * Math.max(len - 1, 1))));
     return (
       <group visible={!hideAxis}>
-        {/* X = Longitude (bottom-front, centered at 160°E for global grids) */}
+        {/* X = Longitude (bottom-front) */}
         <primitive object={timeLineX} />
         {(xNice.length > 0 ? xNice : Array.from({ length: xResolution }, (_, idx) => {
           const f = xResolution > 1 ? idx / (xResolution - 1) : 0;

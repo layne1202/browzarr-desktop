@@ -1,5 +1,14 @@
 import type { Configuration } from 'webpack';
 import path from 'path';
+import fs from 'fs';
+
+let appVersion = '0.10.2';
+try {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'desktop/package.json'), 'utf8'));
+  if (pkg?.version) appVersion = String(pkg.version);
+} catch {
+  // fallback
+}
 
 const isProd = process.env.NODE_ENV === 'production';
 const basePath = isProd ? (process.env.BASE_PATH || '') : '';
@@ -12,6 +21,9 @@ const nextConfig = {
   basePath: basePath,
   trailingSlash: true,
   assetPrefix: assetPrefix,
+  env: {
+    NEXT_PUBLIC_APP_VERSION: appVersion,
+  },
   images: {
     unoptimized: true,
   },

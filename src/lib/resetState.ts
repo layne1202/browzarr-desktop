@@ -11,7 +11,7 @@ import { getAxisIndices } from "@/hooks/useAxisIndices";
 
 /**
  * Fully restores the current plot to its clean initial viewing state:
- * - Resets camera orientation/zoom (via `resetCamera` toggle) and `centralLon` (-150° / 150°W)
+ * - Resets camera orientation/zoom (via `resetCamera` toggle) and `centralLon` (0° default)
  * - Closes cross-section panel and resets active axis
  * - Hides and recenters all 3D orthogonal slice planes (X/Y/Z)
  * - Clears A→B transect selection mode, endpoints, timeseries pick mode, and all picked time-series lines/curves

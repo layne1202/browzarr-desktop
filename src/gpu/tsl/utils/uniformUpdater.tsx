@@ -100,14 +100,8 @@ export function uniformUpdater(){
         const volLayout = detectVolumeAxisLayout(dimNames[zIdx], dimUnits[zIdx]);
         const isDepthVol = plotType === 'volume' && volLayout === 'depth';
         u.flipDepthZ.value = isDepthVol && shouldFlipDepthZ(volLayout, zArray);
-        // Center global 3D Volume longitudinally on centralLon (default 160°E) with zero texture copy
-        if (plotType === 'volume' && isGlobalLon && !remapTexture) {
-            const lonMinDeg = (lonBounds[0] ?? -Math.PI) * (180 / Math.PI);
-            const rawShift = ((centralLon ?? 160) - (lonMinDeg + 180)) / 360;
-            u.volumeLonShift.value = ((rawShift % 1) + 1) % 1;
-        } else {
-            u.volumeLonShift.value = 0.0;
-        }
+        // Keep Volume longitude centered on original upstream native axis (no lon shift override)
+        u.volumeLonShift.value = 0.0;
         u.depthInterpMode.value = isDepthVol
             ? (depthInterpMode === 'pchip' ? 2 : depthInterpMode === 'linear' ? 1 : 0)
             : 0;

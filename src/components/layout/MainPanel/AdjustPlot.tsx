@@ -21,7 +21,6 @@ import { useColormapStore } from '@/stores/ColormapStore';
 import { useValueScales, useAxisIndices, useDimAxis } from '@/hooks';
 import { PanelButton, usePanelSide } from './PanelButton';
 import { useT } from '@/lib/i18n';
-import { QUICK_CENTRAL_LONS, normalizeLon180 } from '@/data/geo/projectionPresets';
 import { detectVolumeAxisLayout } from '@/lib/axisOrientation';
 import { performFullReset } from '@/lib/resetState';
 import { FieldLabel, Section, Group, Field, SliderField, SwitchField, ColorField } from '@/components/widgets/SettingFields';
@@ -404,33 +403,13 @@ const FlatOptions = () => {
 
 const SphereOptions = () => {
     const { t } = useT();
-    const zh = t.plot === '绘图';
-    const {sphereResolution, displacement, displaceFaces, offsetNegatives, centralLon,
-        setSphereResolution, setDisplacement, setDisplaceFaces, setOffsetNegatives, setCentralLon} = usePlotStore(useShallow(s => s))
+    const {sphereResolution, displacement, displaceFaces, offsetNegatives,
+        setSphereResolution, setDisplacement, setDisplaceFaces, setOffsetNegatives} = usePlotStore(useShallow(s => s))
     const maxSurfaceDisp = 2;
     const maxFaceDisplacement = 15*maxSurfaceDisp;
 
     return (
         <>
-            <div className='flex flex-col gap-1'>
-                <FieldLabel>{zh ? '默认面向经线' : 'Default Facing Lon'}</FieldLabel>
-                <div className='flex flex-wrap gap-1'>
-                    {QUICK_CENTRAL_LONS.slice(0, 4).map((q) => {
-                        const active = Math.abs(normalizeLon180(centralLon) - q.lon) < 0.01;
-                        return (
-                            <Button
-                                key={q.lon}
-                                variant={active ? 'default' : 'outline'}
-                                size='sm'
-                                className='h-6 px-2 text-[11px] cursor-pointer'
-                                onClick={() => setCentralLon(q.lon)}
-                            >
-                                {zh ? q.labelZh : q.labelEn}
-                            </Button>
-                        );
-                    })}
-                </div>
-            </div>
             <div className='flex flex-col gap-2'>
                 <FieldLabel>{t.displacementMode}</FieldLabel>
                 <Switcher
@@ -533,8 +512,8 @@ const SpatialExtent = () => {
 const GlobalOptions = () => {
     const { t } = useT();
     const zh = t.plot === '绘图';
-    const {valueRange, showBorders, borderWidth, borderColor, nanColor, nanTransparency, plotType, interpPixels, smoothSeam180, smoothSeamWidthDeg, useBorderTexture, cScale, cOffset,
-        setValueRange, setShowBorders, setBorderColor, setNanColor, setNanTransparency, setInterpPixels, setSmoothSeam180, setSmoothSeamWidthDeg} = usePlotStore(useShallow(s => s))
+    const {valueRange, showBorders, showCoastlines, showLakes, showRivers, borderColor, nanColor, nanTransparency, plotType, interpPixels, smoothSeam180, smoothSeamWidthDeg, cScale, cOffset,
+        setValueRange, setShowBorders, setShowCoastlines, setShowLakes, setShowRivers, setBorderColor, setNanColor, setNanTransparency, setInterpPixels, setSmoothSeam180, setSmoothSeamWidthDeg} = usePlotStore(useShallow(s => s))
     const { dimNames, dimUnits } = useGlobalStore(useShallow(s => ({ dimNames: s.dimNames, dimUnits: s.dimUnits })))
     const { zIdx } = useAxisIndices()
     const isTimeVolume = plotType === 'volume' && detectVolumeAxisLayout(dimNames[zIdx], dimUnits[zIdx]) === 'time'
@@ -610,29 +589,35 @@ const GlobalOptions = () => {
             {plotType === 'flat' && <Reprojection />}
             <SwitchField
                 id='show-borders'
-                label={t.showBorders}
+                label={zh ? '显示国界' : 'Country borders'}
                 help={borderCompatible ? undefined : t.bordersDisabledHelp}
                 checked={showBorders}
                 onChange={setShowBorders}
                 disabled={!borderCompatible || (analysisMode && Boolean(axis))}
             />
-            <Hider show={showBorders && !(analysisMode && !axis)}>
+            <SwitchField
+                id='show-coastlines'
+                label={zh ? '显示海岸线' : 'Coastlines'}
+                checked={showCoastlines}
+                onChange={setShowCoastlines}
+                disabled={!borderCompatible || (analysisMode && Boolean(axis))}
+            />
+            <SwitchField
+                id='show-lakes'
+                label={zh ? '显示湖泊' : 'Lakes (polygons)'}
+                checked={showLakes}
+                onChange={setShowLakes}
+                disabled={!borderCompatible || (analysisMode && Boolean(axis))}
+            />
+            <SwitchField
+                id='show-rivers'
+                label={zh ? '显示河流' : 'Rivers'}
+                checked={showRivers}
+                onChange={setShowRivers}
+                disabled={!borderCompatible || (analysisMode && Boolean(axis))}
+            />
+            <Hider show={(showBorders || showCoastlines) && !(analysisMode && !axis)}>
                 <Group>
-                    <Switcher
-                        className='!mb-0'
-                        leftText={t.texture}
-                        rightText={t.lines}
-                        state={useBorderTexture}
-                        onClick={()=>usePlotStore.setState({useBorderTexture:!useBorderTexture})}
-                    />
-                    <Hider show={useBorderTexture}>
-                        <SliderField
-                            label={t.borderWidth}
-                            min={0.01} max={0.4} step={0.01}
-                            value={borderWidth}
-                            onChange={v => usePlotStore.setState({borderWidth: v})}
-                        />
-                    </Hider>
                     <ColorField label={t.borderColor} defaultValue={borderColor} onChange={handleColorChange(setBorderColor)} />
                 </Group>
             </Hider>
@@ -687,7 +672,6 @@ const AdjustPlot = () => {
             </PopoverTrigger>
             <PopoverContent
                 side={popoverSide}
-                onInteractOutside={(e) => e.preventDefault()}
                 onOpenAutoFocus={(e) => e.preventDefault()} // Prevents tooltip from opening automatically
                 className={`relative grid w-[260px] mt-2 mr-1 ${popoverSide === 'top' ? 'mb-1' : ''}`}
             >

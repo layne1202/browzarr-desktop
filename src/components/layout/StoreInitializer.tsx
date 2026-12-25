@@ -183,7 +183,7 @@ function StoreInitializerInner() {
 				usePlotStore.setState({
 					plotType: proj.plotType || "sphere",
 					destCRS: proj.destCRS,
-					centralLon: proj.centralLon ?? -150,
+					centralLon: proj.centralLon ?? 0,
 					valueRange: proj.valueRange ?? [0, 1],
 					cScale: proj.cScale ?? 1,
 					cOffset: proj.cOffset ?? 0,
@@ -254,43 +254,36 @@ function StoreInitializerInner() {
 					case "view-flat": ps.setPlotType("flat"); ps.setUseOrtho(true); break;
 					case "view-volume": ps.setPlotType("volume"); ps.setUseOrtho(false); break;
 					// Flat camera angles
-					case "cam-flat-160e":
-					case "cam-flat-160w":
-					case "cam-flat-0":
+					case "cam-flat-default":
 					case "cam-flat-npole":
 					case "cam-flat-spole": {
 						ps.setPlotType("flat");
 						ps.setUseOrtho(true);
-						const crsMap: Record<string, { lon: number; proj: string }> = {
-							"cam-flat-160e": { lon: 160, proj: "+proj=eqc +lon_0=160 +datum=WGS84 +units=m +no_defs" },
-							"cam-flat-160w": { lon: -160, proj: "+proj=eqc +lon_0=-160 +datum=WGS84 +units=m +no_defs" },
-							"cam-flat-0": { lon: 0, proj: "+proj=eqc +lon_0=0 +datum=WGS84 +units=m +no_defs" },
-							"cam-flat-npole": { lon: 160, proj: "+proj=stere +lat_0=90 +lat_ts=70 +lon_0=160 +datum=WGS84 +units=m +no_defs" },
-							"cam-flat-spole": { lon: 160, proj: "+proj=stere +lat_0=-90 +lat_ts=-70 +lon_0=160 +datum=WGS84 +units=m +no_defs" },
-						};
-						const cfg = crsMap[action];
-						usePlotStore.setState({ nativeCRS: ps.nativeCRS || DEFAULT_NATIVE_CRS, destCRS: cfg.proj, centralLon: cfg.lon });
-						requestAnimationFrame(() => reproject(540));
+						if (action === "cam-flat-default") {
+							usePlotStore.setState({ nativeCRS: ps.nativeCRS || DEFAULT_NATIVE_CRS, destCRS: undefined, centralLon: 0 });
+							requestAnimationFrame(() => reproject(540));
+						} else {
+							const proj =
+								action === "cam-flat-npole"
+									? "+proj=stere +lat_0=90 +lat_ts=70 +lon_0=0 +datum=WGS84 +units=m +no_defs"
+									: "+proj=stere +lat_0=-90 +lat_ts=-70 +lon_0=0 +datum=WGS84 +units=m +no_defs";
+							usePlotStore.setState({ nativeCRS: ps.nativeCRS || DEFAULT_NATIVE_CRS, destCRS: proj, centralLon: 0 });
+							requestAnimationFrame(() => reproject(540));
+						}
 						break;
 					}
 					// Sphere camera angles
-					case "cam-sphere-160e":
+					case "cam-sphere-default":
 					case "cam-sphere-china":
-					case "cam-sphere-pac":
-					case "cam-sphere-atl":
-					case "cam-sphere-ind":
 					case "cam-sphere-north":
 					case "cam-sphere-south": {
 						ps.setPlotType("sphere");
 						ps.setUseOrtho(true);
 						const viewMap: Record<string, [number, number, [number, number, number]?]> = {
-							"cam-sphere-160e": [160, 0],
+							"cam-sphere-default": [0, 0],
 							"cam-sphere-china": [110, 30],
-							"cam-sphere-pac": [-160, 0],
-							"cam-sphere-atl": [-30, 15],
-							"cam-sphere-ind": [80, -15],
-							"cam-sphere-north": [160, 88, [0, 0, -1]],
-							"cam-sphere-south": [160, -88, [0, 0, 1]],
+							"cam-sphere-north": [0, 88, [0, 0, -1]],
+							"cam-sphere-south": [0, -88, [0, 0, 1]],
 						};
 						const [lon, lat, up] = viewMap[action];
 						const [dx, dy, dz] = lonLatToSphereDir(lon, lat);
@@ -316,6 +309,7 @@ function StoreInitializerInner() {
 					case "tool-vector": { const next = !ps.showVectorOverlay; if (next) prepareCleanToolMode("vector"); ps.setShowVectorOverlay(next); break; }
 					case "tool-python": prepareCleanToolMode("modal"); ps.setShowPythonExportModal(true); break;
 					case "tool-meta": prepareCleanToolMode("modal"); ps.setShowMetaModal(true); break;
+					case "tool-feedback": ps.setShowFeedbackModal(true); break;
 					case "tool-cmd": ps.setShowCommandPalette(true); break;
 					case "tool-ts": prepareCleanToolMode("ocean"); ps.setShowOceanPanel(true); ps.setOceanPanelTab("ts"); break;
 					case "tool-section": {

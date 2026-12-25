@@ -30,6 +30,10 @@ type PlotState ={
   nanTransparency: number;
   nanColor: string;
   showBorders:boolean;
+  showCoastlines: boolean;
+  showLakes: boolean;
+  showRivers: boolean;
+  showFeedbackModal: boolean;
   borderColor: string;
   lonExtent: [number, number];
   latExtent: [number, number];
@@ -158,6 +162,10 @@ type PlotState ={
   setNanTransparency: (nanTraparency: number) => void;
   setNanColor: (nanColor: string) => void;
   setShowBorders: (showBorders: boolean) => void;
+  setShowCoastlines: (v: boolean) => void;
+  setShowLakes: (v: boolean) => void;
+  setShowRivers: (v: boolean) => void;
+  setShowFeedbackModal: (v: boolean) => void;
   setBorderColor: (borderColor: string) => void;
   setLonExtent: (lonExtent: [number, number]) => void;
   setLatExtent: (latExtent: [number, number]) => void;
@@ -266,6 +274,10 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   nanTransparency: 0,
   nanColor: "#d8dce2",
   showBorders: true,
+  showCoastlines: true,
+  showLakes: false,
+  showRivers: false,
+  showFeedbackModal: false,
   borderColor: "#333333",
   lonExtent: [-180, 180],
   latExtent: [-90, 90],
@@ -492,6 +504,10 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   setNanTransparency: (nanTransparency) => set({ nanTransparency }),
   setNanColor: (nanColor) => set({ nanColor }),
   setShowBorders: (showBorders) => set({ showBorders }),
+  setShowCoastlines: (showCoastlines) => set({ showCoastlines }),
+  setShowLakes: (showLakes) => set({ showLakes }),
+  setShowRivers: (showRivers) => set({ showRivers }),
+  setShowFeedbackModal: (showFeedbackModal) => set({ showFeedbackModal }),
   setBorderColor: (borderColor) => set({ borderColor }),
   setLonExtent: (lonExtent) => set({ lonExtent }),
   setLatExtent: (latExtent) => set({ latExtent }),

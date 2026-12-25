@@ -17,10 +17,7 @@ import {
     DEFAULT_CENTRAL_LON,
     DEFAULT_NATIVE_CRS,
     PROJECTION_PRESETS,
-    QUICK_CENTRAL_LONS,
     detectPresetId,
-    formatLonLabel,
-    normalizeLon180,
 } from '@/data/geo/projectionPresets'
 
 const crsClass = 'text-[var(--chart-2)]'
@@ -28,21 +25,14 @@ const crsClass = 'text-[var(--chart-2)]'
 export const Reprojection = () => {
     const { t } = useT();
     const zh = useLanguageStore((s) => s.language === 'zh');
-    const { destCRS, nativeCRS, centralLon, setCentralLon } = usePlotStore(useShallow(s => ({
+    const { destCRS, nativeCRS } = usePlotStore(useShallow(s => ({
         destCRS: s.destCRS,
         nativeCRS: s.nativeCRS,
-        centralLon: s.centralLon,
-        setCentralLon: s.setCentralLon,
     })))
     const [showRepro, setShowRepro] = useState(false)
     const [showAdvanced, setShowAdvanced] = useState(false)
     const [changeNativeCRS, setChangeNativeCRS] = useState(false)
-    const [lonInput, setLonInput] = useState(String(centralLon ?? DEFAULT_CENTRAL_LON))
     const [isReprojecting, setIsReprojecting] = useState(false)
-
-    useEffect(() => {
-        setLonInput(String(centralLon ?? DEFAULT_CENTRAL_LON))
-    }, [centralLon])
 
     const tempCRS = useRef('')
     const [repRes, setRepRes] = useState(360)
@@ -71,36 +61,13 @@ export const Reprojection = () => {
         })
     }
 
-    function applyPreset(presetId: string, overrideLon?: number) {
+    function applyPreset(presetId: string) {
         const preset = PROJECTION_PRESETS.find((p) => p.id === presetId)
         if (!preset) return
         ensureNativeCRS()
-        const lon0 = normalizeLon180(overrideLon ?? centralLon ?? DEFAULT_CENTRAL_LON)
-        const projStr = preset.buildProj(lon0)
-        setCentralLon(lon0)
-        setLonInput(String(lon0))
-        usePlotStore.setState({ destCRS: projStr })
+        const projStr = preset.buildProj(DEFAULT_CENTRAL_LON)
+        usePlotStore.setState({ destCRS: projStr, centralLon: DEFAULT_CENTRAL_LON })
         runReprojectWithFeedback(repRes)
-    }
-
-    function applyCentralLon(lon: number) {
-        const lon0 = normalizeLon180(lon)
-        setCentralLon(lon0)
-        setLonInput(String(lon0))
-        const curDest = usePlotStore.getState().destCRS
-        if (curDest) {
-            const presetId = detectPresetId(curDest)
-            if (presetId) {
-                applyPreset(presetId, lon0)
-                return
-            }
-            if (/\+lon_0=[+-]?\d+(?:\.\d+)?/.test(curDest)) {
-                ensureNativeCRS()
-                const updated = curDest.replace(/\+lon_0=[+-]?\d+(?:\.\d+)?/, `+lon_0=${lon0}`)
-                usePlotStore.setState({ destCRS: updated })
-                runReprojectWithFeedback(repRes)
-            }
-        }
     }
 
     function handleNativeCRS() {
@@ -168,60 +135,6 @@ export const Reprojection = () => {
                                 <RxReset className="size-3.5" />
                                 {zh ? '恢复等经纬' : 'Native'}
                             </Button>
-                        </div>
-
-                        {/* Central Meridian (default -150° / 150°W) */}
-                        <div className="rounded-xl border border-border/70 bg-muted/35 p-2.5 space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                                <span className="text-[11px] font-medium text-muted-foreground">
-                                    {zh ? '中心经线 (lon_0)' : 'Central Meridian'}
-                                </span>
-                                <span className="font-mono text-[11px] font-semibold text-primary tabular-nums">
-                                    {formatLonLabel(centralLon)}
-                                </span>
-                            </div>
-                            <div className="flex flex-wrap gap-1 rounded-lg bg-muted/60 p-0.5">
-                                {QUICK_CENTRAL_LONS.map((q) => {
-                                    const active = Math.abs(normalizeLon180(centralLon) - q.lon) < 0.01
-                                    return (
-                                        <button
-                                            key={q.lon}
-                                            type="button"
-                                            className={`flex-1 h-6 px-1.5 rounded-md text-[11px] font-medium cursor-pointer transition-all tabular-nums ${
-                                                active
-                                                    ? 'bg-background text-foreground shadow-sm'
-                                                    : 'text-muted-foreground hover:text-foreground'
-                                            }`}
-                                            onClick={() => applyCentralLon(q.lon)}
-                                        >
-                                            {zh ? q.labelZh : q.labelEn}
-                                        </button>
-                                    )
-                                })}
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                                <Input
-                                    type="number"
-                                    min={-180}
-                                    max={180}
-                                    step={5}
-                                    value={lonInput}
-                                    onChange={(e) => setLonInput(e.target.value)}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter') applyCentralLon(parseFloat(lonInput))
-                                    }}
-                                    className="h-6 text-[11px] font-mono"
-                                    placeholder="-180 ~ 180"
-                                />
-                                <Button
-                                    variant="secondary"
-                                    size="sm"
-                                    className="h-6 px-2 text-[11px] cursor-pointer shrink-0"
-                                    onClick={() => applyCentralLon(parseFloat(lonInput))}
-                                >
-                                    {zh ? '应用' : 'Apply'}
-                                </Button>
-                            </div>
                         </div>
 
                         {/* Global Presets */}

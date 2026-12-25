@@ -376,6 +376,38 @@ def _open_nc_unicode_safe(resolved: str) -> tuple[nc.Dataset, bytes | None, str 
 
 _NUM_TOKEN_RE = re.compile(r"(\d+)")
 MULTI_LRU_MAX_OPEN = 16
+BIN_SLICE_CACHE_MAX_BYTES = 512 * 1024 * 1024
+BIN_SLICE_MAX_ENTRY_BYTES = 128 * 1024 * 1024
+
+
+def _bin_cache_get(entry: dict[str, Any], key: tuple[Any, ...]) -> tuple[np.ndarray, str, list[int]] | None:
+    cache: OrderedDict[tuple[Any, ...], tuple[np.ndarray, str, list[int], int]] | None = entry.get("binSliceCache")
+    if not cache or key not in cache:
+        return None
+    cache.move_to_end(key)
+    arr, dtype_name, shape, _nbytes = cache[key]
+    return arr, dtype_name, shape
+
+
+def _bin_cache_put(entry: dict[str, Any], key: tuple[Any, ...], arr: np.ndarray, dtype_name: str, shape: list[int]) -> None:
+    nbytes = int(arr.nbytes)
+    if arr.size <= 1 or nbytes <= 0 or nbytes > BIN_SLICE_MAX_ENTRY_BYTES:
+        return
+    cache: OrderedDict[tuple[Any, ...], tuple[np.ndarray, str, list[int], int]] | None = entry.get("binSliceCache")
+    if cache is None:
+        cache = OrderedDict()
+        entry["binSliceCache"] = cache
+        entry["binSliceCacheBytes"] = 0
+    if key in cache:
+        _, _, _, old_bytes = cache.pop(key)
+        entry["binSliceCacheBytes"] = max(0, int(entry.get("binSliceCacheBytes", 0)) - old_bytes)
+    cache[key] = (arr, dtype_name, shape, nbytes)
+    cache.move_to_end(key)
+    total = int(entry.get("binSliceCacheBytes", 0)) + nbytes
+    while total > BIN_SLICE_CACHE_MAX_BYTES and cache:
+        _, (_, _, _, evicted_bytes) = cache.popitem(last=False)
+        total = max(0, total - evicted_bytes)
+    entry["binSliceCacheBytes"] = total
 
 
 def _natural_sort_key(file_path: str) -> list[Any]:
@@ -1608,6 +1640,16 @@ def read_var_array_binary(entry: dict[str, Any], var_path: str, starts: list[int
                         arr = float(t0[0]) + np.arange(total_t, dtype=np.float64) * (step / max(1, t_per_file))
                         return np.ascontiguousarray(arr, dtype=np.float64), "float64", [int(s) for s in arr.shape]
 
+                # Check RAM binary slice LRU cache first (0 disk/SSHFS IO on loop/repeat frames)
+                slice_key = (
+                    var_path,
+                    None if starts is None else tuple(int(v) for v in starts),
+                    None if counts is None else tuple(int(v) for v in counts),
+                )
+                hit = _bin_cache_get(entry, slice_key)
+                if hit is not None:
+                    return hit
+
                 chunks = []
                 out_dtype: Any = np.float32
                 for i in range(i_lo, i_hi + 1):
@@ -1626,7 +1668,10 @@ def read_var_array_binary(entry: dict[str, Any], var_path: str, starts: list[int
                 if chunks:
                     arr = np.concatenate(chunks, axis=ax) if len(chunks) > 1 else chunks[0]
                     arr = np.ascontiguousarray(arr, dtype=out_dtype)
-                    return arr, ("float64" if out_dtype == np.float64 else "float32"), [int(s) for s in arr.shape]
+                    dtype_name = "float64" if out_dtype == np.float64 else "float32"
+                    shape = [int(s) for s in arr.shape]
+                    _bin_cache_put(entry, slice_key, arr, dtype_name, shape)
+                    return arr, dtype_name, shape
 
         # Fast cached return for non-time 1D coordinates on multi-file sessions
         if is_coord_full and entry.get("coordCache") and var_path in entry["coordCache"]:

@@ -16,6 +16,9 @@ type PersistedPrefs = {
     nanColor?: string;
     nanTransparency?: number;
     showBorders?: boolean;
+    showCoastlines?: boolean;
+    showLakes?: boolean;
+    showRivers?: boolean;
     borderColor?: string;
     borderWidth?: number;
     useBorderTexture?: boolean;
@@ -69,7 +72,7 @@ function writePrefs() {
   const g = useGlobalStore.getState();
 
   const payload: PersistedPrefs = {
-    centralLonVer: 3,
+    centralLonVer: 4,
     seamSmoothVer: 2,
     bordersDefaultOnVer: 1,
     plot: {
@@ -78,9 +81,12 @@ function writePrefs() {
       nanColor: p.nanColor,
       nanTransparency: p.nanTransparency,
       showBorders: p.showBorders,
+      showCoastlines: p.showCoastlines,
+      showLakes: p.showLakes,
+      showRivers: p.showRivers,
       borderColor: p.borderColor,
       borderWidth: p.borderWidth,
-      useBorderTexture: p.useBorderTexture,
+      useBorderTexture: false,
       interpPixels: p.interpPixels,
       smoothSeam180: p.smoothSeam180,
       smoothSeamWidthDeg: p.smoothSeamWidthDeg,
@@ -150,9 +156,12 @@ export function initPersistedPrefs() {
                 showBorders: saved.bordersDefaultOnVer !== 1 ? true : saved.plot.showBorders,
               }
             : { showBorders: true }),
+          ...(typeof saved.plot.showCoastlines === "boolean" ? { showCoastlines: saved.plot.showCoastlines } : { showCoastlines: true }),
+          ...(typeof saved.plot.showLakes === "boolean" ? { showLakes: saved.plot.showLakes } : { showLakes: false }),
+          ...(typeof saved.plot.showRivers === "boolean" ? { showRivers: saved.plot.showRivers } : { showRivers: false }),
           ...(typeof saved.plot.borderColor === "string" ? { borderColor: saved.plot.borderColor } : {}),
           ...(typeof saved.plot.borderWidth === "number" ? { borderWidth: saved.plot.borderWidth } : {}),
-          ...(typeof saved.plot.useBorderTexture === "boolean" ? { useBorderTexture: saved.plot.useBorderTexture } : {}),
+          useBorderTexture: false,
           ...(typeof saved.plot.interpPixels === "boolean" ? { interpPixels: saved.plot.interpPixels } : {}),
           ...(typeof saved.plot.smoothSeam180 === "boolean"
             ? {
@@ -171,15 +180,8 @@ export function initPersistedPrefs() {
           ...(saved.plot.depthInterpMode === "none" || saved.plot.depthInterpMode === "linear" || saved.plot.depthInterpMode === "pchip"
             ? { depthInterpMode: saved.plot.depthInterpMode }
             : {}),
-          ...(typeof saved.plot.centralLon === "number" && Number.isFinite(saved.plot.centralLon)
-            ? {
-                // One-time migration to new default 160°E central meridian
-                centralLon:
-                  saved.centralLonVer !== 3 && (saved.plot.centralLon === 150 || saved.plot.centralLon === -150)
-                    ? 160
-                    : saved.plot.centralLon,
-              }
-            : { centralLon: 160 }),
+          // Always revert centralLon back to original upstream default (0° prime meridian)
+          centralLon: 0,
         });
       }
       if (saved.colormap && typeof saved.colormap === "object") {

@@ -52,13 +52,57 @@ function fetchJson(url, timeoutMs = 8000) {
   });
 }
 
+function downloadFileWithRedirects(url, destPath, onProgress, redirects = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirects > 6) {
+      reject(new Error("Too many redirects"));
+      return;
+    }
+    const req = https.get(
+      url,
+      { headers: { "User-Agent": `Pelagic/${app.getVersion()}` }, timeout: 60000 },
+      (res) => {
+        if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
+          downloadFileWithRedirects(res.headers.location, destPath, onProgress, redirects + 1).then(resolve, reject);
+          return;
+        }
+        if (!res.statusCode || res.statusCode >= 400) {
+          res.resume();
+          reject(new Error(`HTTP ${res.statusCode}`));
+          return;
+        }
+        const total = Number(res.headers["content-length"] || 0);
+        let received = 0;
+        const out = fs.createWriteStream(destPath);
+        res.on("data", (chunk) => {
+          received += chunk.length;
+          if (onProgress && total > 0) onProgress(received, total);
+        });
+        res.pipe(out);
+        out.on("finish", () => {
+          out.close(() => resolve({ path: destPath, bytes: received, expected: total }));
+        });
+        out.on("error", (err) => {
+          try { fs.unlinkSync(destPath); } catch {}
+          reject(err);
+        });
+      }
+    );
+    req.on("timeout", () => req.destroy(new Error("下载超时")));
+    req.on("error", reject);
+  });
+}
+
 async function checkForUpdates(parentWin) {
   const currentVer = app.getVersion();
+  const en = currentLang === "en";
   const win = parentWin || BrowserWindow.getFocusedWindow() || windows.values().next().value;
   try {
     let latestTag = null;
     let htmlUrl = `https://github.com/${REPO_SLUG}/releases`;
     let notes = "";
+    let assets = [];
 
     try {
       const rel = await fetchJson(`https://api.github.com/repos/${REPO_SLUG}/releases/latest`);
@@ -66,9 +110,9 @@ async function checkForUpdates(parentWin) {
         latestTag = String(rel.tag_name).replace(/^v/i, "");
         htmlUrl = rel.html_url || htmlUrl;
         notes = rel.body ? String(rel.body).slice(0, 320) : "";
+        assets = Array.isArray(rel.assets) ? rel.assets : [];
       }
     } catch (e) {
-      // Fallback to tags endpoint when no formal Release is published yet
       if (e?.statusCode === 404) {
         const tags = await fetchJson(`https://api.github.com/repos/${REPO_SLUG}/tags?per_page=10`);
         if (Array.isArray(tags) && tags.length > 0 && tags[0]?.name) {
@@ -80,43 +124,88 @@ async function checkForUpdates(parentWin) {
       }
     }
 
-    if (!latestTag) {
+    if (!latestTag || !isNewerVersion(latestTag, currentVer)) {
       await dialog.showMessageBox(win, {
         type: "info",
-        title: "检查更新",
-        message: `当前版本 v${currentVer} 已是最新`,
-        detail: "暂未发现更高版本的正式发布。",
-        buttons: ["确定"],
+        title: en ? "Check for Updates" : "检查更新",
+        message: en ? `You're up to date (v${currentVer})` : `当前已是最新版本 (v${currentVer})`,
+        buttons: [en ? "OK" : "确定"],
       });
       return;
     }
 
-    if (isNewerVersion(latestTag, currentVer)) {
+    const wantExt = process.platform === "win32" ? ".exe" : process.platform === "darwin" ? ".dmg" : "";
+    const installerAsset = wantExt
+      ? assets.find((a) => typeof a?.name === "string" && a.name.toLowerCase().endsWith(wantExt) && a.browser_download_url)
+      : null;
+
+    if (!installerAsset) {
       const resp = await dialog.showMessageBox(win, {
         type: "info",
-        title: "发现新版本",
-        message: `发现新版本 v${latestTag}（当前 v${currentVer}）`,
-        detail: notes || "点击「前往下载」打开 GitHub 发布页面。",
-        buttons: ["前往下载", "稍后"],
+        title: en ? "Update Available" : "发现新版本",
+        message: en ? `New version v${latestTag} available (current v${currentVer})` : `发现新版本 v${latestTag}（当前 v${currentVer}）`,
+        detail: notes || (en ? "Open GitHub Releases to download." : "点击「前往下载」打开 GitHub 发布页面。"),
+        buttons: [en ? "Download Page" : "前往下载", en ? "Later" : "稍后"],
         defaultId: 0,
         cancelId: 1,
       });
       if (resp.response === 0) shell.openExternal(htmlUrl);
-    } else {
-      await dialog.showMessageBox(win, {
-        type: "info",
-        title: "检查更新",
-        message: `当前已是最新版本 (v${currentVer})`,
-        buttons: ["确定"],
+      return;
+    }
+
+    const resp = await dialog.showMessageBox(win, {
+      type: "info",
+      title: en ? "Update Available" : "发现新版本",
+      message: en ? `New version v${latestTag} available (current v${currentVer})` : `发现新版本 v${latestTag}（当前 v${currentVer}）`,
+      detail: `${notes ? notes + "\n\n" : ""}${en ? "Download and install automatically now?" : "是否立即自动下载并安装更新？"}`,
+      buttons: [en ? "Download & Install" : "立即下载并安装", en ? "Release Page" : "前往网页", en ? "Later" : "稍后"],
+      defaultId: 0,
+      cancelId: 2,
+    });
+    if (resp.response === 1) {
+      shell.openExternal(htmlUrl);
+      return;
+    }
+    if (resp.response !== 0) return;
+
+    const dest = path.join(app.getPath("temp"), installerAsset.name);
+    const origTitle = win?.getTitle() || "Pelagic";
+    let lastPct = -1;
+    const dl = await downloadFileWithRedirects(installerAsset.browser_download_url, dest, (recv, total) => {
+      const pct = Math.floor((recv / total) * 100);
+      if (pct !== lastPct && win && !win.isDestroyed()) {
+        lastPct = pct;
+        win.setProgressBar(recv / total);
+        win.setTitle(en ? `Downloading update ${pct}% — Pelagic` : `正在下载更新 ${pct}% — Pelagic`);
+      }
+    });
+    if (win && !win.isDestroyed()) {
+      win.setProgressBar(-1);
+      win.setTitle(origTitle);
+    }
+    if (installerAsset.size && dl.bytes !== installerAsset.size) {
+      throw new Error(en ? "Downloaded installer size mismatch" : "安装包下载不完整，请重试");
+    }
+
+    if (process.platform === "win32") {
+      const installDir = path.dirname(process.execPath);
+      const child = spawn(dest, ["/S", `/D=${installDir}`], {
+        detached: true,
+        stdio: "ignore",
       });
+      child.unref();
+      app.quit();
+    } else {
+      await shell.openPath(dest);
     }
   } catch (err) {
+    if (win && !win.isDestroyed()) win.setProgressBar(-1);
     await dialog.showMessageBox(win, {
       type: "warning",
-      title: "检查更新失败",
-      message: "暂时无法连接到 GitHub 更新服务器",
+      title: en ? "Update Check Failed" : "检查更新失败",
+      message: en ? "Unable to reach GitHub update server" : "暂时无法完成更新检测或下载",
       detail: err instanceof Error ? err.message : String(err),
-      buttons: ["确定"],
+      buttons: [en ? "OK" : "确定"],
     });
   }
 }
@@ -628,9 +717,7 @@ function buildAppMenu() {
             {
               label: en ? "Flat Map" : "平面视图",
               submenu: [
-                { label: en ? "Default (160°E)" : "默认中心 (160°E)", click: () => sendAction("cam-flat-160e") },
-                { label: en ? "Pacific (160°W)" : "太平洋中心 (160°W)", click: () => sendAction("cam-flat-160w") },
-                { label: en ? "Atlantic (0°)" : "大西洋中心 (0°)", click: () => sendAction("cam-flat-0") },
+                { label: en ? "Default (Native)" : "默认视角", click: () => sendAction("cam-flat-default") },
                 { label: en ? "North Polar" : "北极俯视", click: () => sendAction("cam-flat-npole") },
                 { label: en ? "South Polar" : "南极俯视", click: () => sendAction("cam-flat-spole") },
               ],
@@ -638,13 +725,10 @@ function buildAppMenu() {
             {
               label: en ? "Sphere Globe" : "球面视图",
               submenu: [
-                { label: en ? "Default (160°E)" : "默认中心 (160°E)", click: () => sendAction("cam-sphere-160e") },
+                { label: en ? "Default (Prime Meridian)" : "默认视角", click: () => sendAction("cam-sphere-default") },
                 { label: en ? "East Asia / China" : "东亚 · 中国", click: () => sendAction("cam-sphere-china") },
-                { label: en ? "Pacific Ocean" : "太平洋", click: () => sendAction("cam-sphere-pac") },
-                { label: en ? "Atlantic Ocean" : "大西洋", click: () => sendAction("cam-sphere-atl") },
-                { label: en ? "Indian Ocean" : "印度洋", click: () => sendAction("cam-sphere-ind") },
-                { label: en ? "Arctic (North Pole)" : "北极", click: () => sendAction("cam-sphere-north") },
-                { label: en ? "Antarctic (South Pole)" : "南极", click: () => sendAction("cam-sphere-south") },
+                { label: en ? "North Pole" : "北极", click: () => sendAction("cam-sphere-north") },
+                { label: en ? "South Pole" : "南极", click: () => sendAction("cam-sphere-south") },
               ],
             },
             {
@@ -692,6 +776,10 @@ function buildAppMenu() {
     {
       label: en ? "Help(&H)" : "帮助(&H)",
       submenu: [
+        {
+          label: en ? "Send Feedback" : "用户反馈",
+          click: () => sendAction("tool-feedback"),
+        },
         {
           label: en ? "Check for Updates" : "检查更新",
           click: () => checkForUpdates(),
@@ -749,6 +837,28 @@ ipcMain.handle("browzarr:save-file-dialog", async (event, opts) => {
   fs.writeFileSync(res.filePath, String(opts?.content ?? ""), "utf8");
   return res.filePath;
 });
+ipcMain.handle("pelagic:submit-feedback", async (_event, payload) => {
+  try {
+    const queuePath = path.join(app.getPath("userData"), "feedback_queue.jsonl");
+    fs.mkdirSync(path.dirname(queuePath), { recursive: true });
+    const record = {
+      id: crypto.randomBytes(6).toString("hex"),
+      timestamp: new Date().toISOString(),
+      type: String(payload?.type || "feedback").slice(0, 32),
+      message: String(payload?.message || "").trim().slice(0, 4000),
+      contact: String(payload?.contact || "").trim().slice(0, 200),
+      appVersion: app.getVersion(),
+      platform: process.platform,
+      arch: process.arch,
+    };
+    if (!record.message) return { ok: false, error: "empty" };
+    fs.appendFileSync(queuePath, JSON.stringify(record) + "\n", "utf8");
+    return { ok: true, id: record.id, queuePath };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
+
 ipcMain.on("browzarr:set-title", (event, title) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win && !win.isDestroyed()) win.setTitle(title);

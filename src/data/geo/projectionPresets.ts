@@ -3,7 +3,7 @@
  * All global projections default to central meridian 160°E (Pacific-centered).
  */
 
-export const DEFAULT_CENTRAL_LON = 160;
+export const DEFAULT_CENTRAL_LON = 0;
 export const DEFAULT_NATIVE_CRS = "+proj=longlat +datum=WGS84 +no_defs";
 
 export type ProjectionCategory = "global" | "polar";

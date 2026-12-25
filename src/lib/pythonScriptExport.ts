@@ -49,7 +49,7 @@ function mapColormapName(name?: string): string {
 
 export function generatePythonPlotScript(p: PythonExportParams): string {
   const projKey = Object.keys(PROJ_MAP).find((k) => (p.projection ?? "").toLowerCase().includes(k)) ?? "eqc";
-  const centralLon = Number.isFinite(p.centralLon) ? Math.round(p.centralLon!) : -150;
+  const centralLon = Number.isFinite(p.centralLon) ? Math.round(p.centralLon!) : 0;
   const projExpr = PROJ_MAP[projKey].replace("{lon}", String(centralLon));
   const cmapExpr = mapColormapName(p.colormap);
   const useCmocean = cmapExpr.startsWith("cmocean.");

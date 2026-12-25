@@ -8,11 +8,11 @@ type CacheState = {
   setMaxSize: (maxSize: number) => void;
 }
 
-const memoryModule = new MemoryLRU({ maxSize: 200 * 1024 * 1024 }) // 200 MB // Maybe moving it outside will allow Garbe Collector to correctly remove the cached data
+const memoryModule = new MemoryLRU({ maxSize: 512 * 1024 * 1024 }) // 512 MB for smooth multi-file 3D volume playback
 
 export const useCacheStore = create<CacheState>((set, get) => ({
-  cache: memoryModule as MemoryLRU<string, any>,  // 200 MB
-  maxSize: 200 * 1024 * 1024,
+  cache: memoryModule as MemoryLRU<string, any>,  // 512 MB
+  maxSize: 512 * 1024 * 1024,
   // Cache operations
   clearCache: () => {
     const { cache } = get()

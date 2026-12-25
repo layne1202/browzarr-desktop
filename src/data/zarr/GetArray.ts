@@ -160,3 +160,126 @@ export async function GetArray(varOveride?: string) {
     return { shape: outputShape, indices: hasZ ? [zDimIndex, yDimIndex, xDimIndex] : [yDimIndex, xDimIndex], 
         dtype, scalingFactor, valueScale: { minVal: minVal * scale, maxVal: maxVal * scale } };
 }
+
+// Track in-flight background prefetches so rapid ticks never duplicate HTTP/HDF5 reads
+const inFlightPrefetches = new Set<string>();
+
+/**
+ * Silently prefetches a single collapsed-dimension step (e.g. next merged time frame
+ * for Flat/Sphere/Volume playback) into CacheStore without disturbing active UI state.
+ */
+export async function prefetchMultiFileSlice(dimIdx: number, targetStep: number, varOverride?: string): Promise<void> {
+    const { idx4D, initStore, variable } = useGlobalStore.getState();
+    const { compress, ndSlices, axisMapping, coarsen, kernelSize, kernelDepth, useNC } = useZarrStore.getState();
+    const { cache } = useCacheStore.getState();
+    const targetVariable = (varOverride ?? variable) as string;
+    if (!targetVariable || !initStore) return;
+
+    const fetcher = useNC ? NCFetcher() : zarrFetcher();
+    let meta: any;
+    try {
+        meta = await fetcher.getMetadata(targetVariable);
+    } catch {
+        return;
+    }
+    const { shape, chunkShape, fillValue } = meta;
+    const rank = shape.length;
+    if (dimIdx < 0 || dimIdx >= rank || targetStep < 0 || targetStep >= shape[dimIdx]) return;
+
+    const mapped = [axisMapping.x, axisMapping.y, axisMapping.z]
+        .map(v => (Number.isInteger(v) && v >= 0 ? v : -1));
+    const free = Array.from({ length: rank }, (_, i) => rank - 1 - i)
+        .filter(i => !mapped.includes(i));
+    const [xDimIndex, yDimIndex, zDimIndex] = mapped.map(m => (m >= 0 ? m : free.shift() ?? -1));
+    const hasZ = zDimIndex >= 0;
+    const dims = [zDimIndex, yDimIndex, xDimIndex];
+    if (dims.includes(dimIdx)) return;
+
+    const extents = dims.map(d => (d >= 0 ? shape[d] : 1));
+    const chunkDims = dims.map(d => (d >= 0 ? chunkShape[d] : 1));
+    const kernels = coarsen ? [hasZ ? kernelDepth : 1, kernelSize, kernelSize] : [1, 1, 1];
+    const slices = dims.map((d, i): Range => (d >= 0 ? [ndSlices[d]?.[0] ?? 0, ndSlices[d]?.[1] ?? extents[i]] : [0, 1]));
+    const sizes = slices.map(([lo, hi], i) => Math.floor((hi - lo) / kernels[i]));
+    const estBytes = sizes.reduce((a, b) => a * b, 1) * 4;
+    if (estBytes > 48 * 1024 * 1024) return;
+
+    const [zChunks, yChunks, xChunks] = slices.map(([lo, hi], i): Range => [Math.floor(lo / chunkDims[i]), Math.ceil(hi / chunkDims[i])]);
+    const sliceStart = slices.map(([lo], i) => lo / kernels[i]);
+    const baseSelection: Selection = Array.from({ length: rank }, (_, i) => {
+        if (dims.includes(i)) return [0, shape[i]];
+        if (i === dimIdx) return [targetStep, targetStep + 1];
+        const s = ndSlices?.[i] as Range | number | undefined;
+        if (Array.isArray(s)) return [s[0], s[1] ?? shape[i]];
+        return s ?? (rank >= 4 && i === 0 ? idx4D ?? 0 : 0);
+    });
+    const nonPlottedKey = baseSelection
+        .map((sel, i) => (dims.includes(i) ? "P" : Array.isArray(sel) ? `${sel[0]}-${sel[1]}` : `${sel}`))
+        .join("_");
+    const cacheBase = nonPlottedKey ? `${initStore}_${targetVariable}_${nonPlottedKey}` : `${initStore}_${targetVariable}`;
+    if (inFlightPrefetches.has(cacheBase)) return;
+
+    const rawIndex = (d: number) => (d < 0 ? -1 : baseSelection.slice(0, d).filter(s => Array.isArray(s)).length);
+    const indices = { zIndexInRaw: rawIndex(zDimIndex), yIndexInRaw: rawIndex(yDimIndex), xIndexInRaw: rawIndex(xDimIndex) };
+    const kernelInfo = { kernelDepth, kernelSize };
+    const kernel = { kernelDepth: coarsen ? kernelDepth : undefined, kernelSize: coarsen ? kernelSize : undefined };
+    const pool = getPool();
+
+    inFlightPrefetches.add(cacheBase);
+    try {
+        const chunkScalingFactors: Record<string, number | undefined> = {};
+        const jobs: Promise<void>[] = [];
+        for (let z = zChunks[0]; z < zChunks[1]; z++) {
+            for (let y = yChunks[0]; y < yChunks[1]; y++) {
+                for (let x = xChunks[0]; x < xChunks[1]; x++) {
+                    const chunkID = `z${z}_y${y}_x${x}`;
+                    const cacheName = `${cacheBase}_chunk_${chunkID}`;
+                    const cached = cache.get(cacheName);
+                    if (cached?.complete &&
+                        cached.kernel.kernelSize === kernel.kernelSize &&
+                        cached.kernel.kernelDepth === kernel.kernelDepth) {
+                        chunkScalingFactors[chunkID] = cached.scaling;
+                        continue;
+                    }
+                    const bounds = [z, y, x].map((c, i): Range => [c * chunkDims[i], Math.min((c + 1) * chunkDims[i], extents[i])]);
+                    const piece = bounds.map(([lo, hi], i): Range => [Math.max(lo, slices[i][0]), Math.min(hi, slices[i][1])]);
+                    const complete = piece.every(([lo, hi], i) => lo === bounds[i][0] && hi === bounds[i][1]);
+                    const selection = [...baseSelection];
+                    dims.forEach((d, i) => { if (d >= 0) selection[d] = piece[i]; });
+                    const raw = await fetcher.fetchChunk(targetVariable, selection);
+                    jobs.push(pool.dispatch('processChunk',
+                        { raw, coarsen, compress, hasZ, kernelInfo, indices, scalingFactor: undefined, fillValue },
+                        [raw.data.buffer]
+                    ).then(({ chunkF16, thisShape, chunkStride, newScalingFactor, range }) => {
+                        chunkScalingFactors[chunkID] = newScalingFactor;
+                        cache.set(cacheName, {
+                            data: chunkF16,
+                            shape: thisShape.slice(-3), stride: chunkStride.slice(-3),
+                            scaling: newScalingFactor, compressed: compress, coarsened: coarsen, kernel,
+                            origin: piece.map(([lo], i) => lo / kernels[i]),
+                            sliceStart,
+                            complete,
+                            range
+                        });
+                    }));
+                }
+            }
+        }
+        await Promise.all(jobs);
+        const factors = Object.values(chunkScalingFactors).map(f => f ?? 0);
+        const maxScaling = factors.length > 0 ? Math.max(...factors) : 0;
+        await Promise.all(Object.entries(chunkScalingFactors)
+            .filter(([, f]) => (f ?? 0) !== maxScaling)
+            .map(async ([id, f]) => {
+                const cacheName = `${cacheBase}_chunk_${id}`;
+                const chunk = cache.get(cacheName);
+                if (!chunk) return;
+                const { data, compressed } = chunk;
+                const { array } = await pool.dispatch('rescaler', { array: data, delta: maxScaling - (f ?? 0), compressed }, [data.buffer]);
+                cache.set(cacheName, { ...chunk, data: array, scaling: maxScaling });
+            }));
+    } catch {
+        // Prefetch is strictly best-effort; ignore failures silently
+    } finally {
+        inFlightPrefetches.delete(cacheBase);
+    }
+}

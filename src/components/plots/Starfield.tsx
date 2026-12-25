@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three/webgpu";
 import { Fn, abs, clamp, dot, float, normalize, normalView, positionViewDirection, pow, vec3, vec4 } from "three/tsl";
 import { useTheme } from "next-themes";
@@ -110,17 +111,11 @@ function buildStarfieldTexture(): THREE.CanvasTexture {
     }
   }
   mwCtx.putImageData(img, 0, 0);
-  // Blur at 512x256 (64x fewer pixels than blurring the 4096x2048 canvas) for zero-stutter Sphere entry
-  const mwBlur = document.createElement("canvas");
-  mwBlur.width = mwW;
-  mwBlur.height = mwH;
-  const mwBlurCtx = mwBlur.getContext("2d")!;
-  mwBlurCtx.filter = "blur(1.2px)";
-  mwBlurCtx.drawImage(mwCanvas, 0, 0);
-  mwBlurCtx.filter = "none";
   ctx.save();
   ctx.globalCompositeOperation = "screen";
-  ctx.drawImage(mwBlur, 0, 0, w, h);
+  ctx.filter = "blur(6px)";
+  ctx.drawImage(mwCanvas, 0, 0, w, h);
+  ctx.filter = "none";
   ctx.globalAlpha = 0.65;
   ctx.drawImage(mwCanvas, 0, 0, w, h);
   ctx.restore();
@@ -259,26 +254,75 @@ export function prewarmStarfield() {
 export const Starfield: React.FC = () => {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme !== "light";
+  const { camera } = useThree();
+  const isOrtho = Boolean((camera as THREE.OrthographicCamera)?.isOrthographicCamera);
+  const quadRef = useRef<THREE.Mesh | null>(null);
+  const dirRef = useRef(new THREE.Vector3());
 
   const texture = useMemo(() => (isDark ? getOrBuildStarTexture() : null), [isDark]);
+  const orthoTex = useMemo(() => {
+    if (!texture) return null;
+    const t = texture.clone();
+    t.mapping = THREE.UVMapping;
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    t.repeat.set(0.38, 0.42);
+    t.offset.set(0.31, 0.29);
+    t.needsUpdate = true;
+    return t;
+  }, [texture]);
   const atmosMat = useMemo(() => (isDark ? getOrBuildAtmosMat() : null), [isDark]);
+
+  // Keep the A1 starfield crisp & unmagnified behind an Orthographic globe camera
+  useFrame(({ camera: cam, size }) => {
+    const mesh = quadRef.current;
+    if (!mesh || !(cam as THREE.OrthographicCamera)?.isOrthographicCamera) return;
+    const oCam = cam as THREE.OrthographicCamera;
+    const viewW = (oCam.right - oCam.left) / Math.max(oCam.zoom, 0.001);
+    const viewH = (oCam.top - oCam.bottom) / Math.max(oCam.zoom, 0.001);
+    oCam.getWorldDirection(dirRef.current);
+    mesh.position.copy(oCam.position).addScaledVector(dirRef.current, 25);
+    mesh.quaternion.copy(oCam.quaternion);
+    mesh.scale.set(viewW * 1.04, viewH * 1.04, 1);
+    if (orthoTex) {
+      // Match viewport aspect ratio 1:1 with the 2:1 equirectangular canvas so stars stay circular pinpoints
+      const aspect = Math.max(0.4, size.width / Math.max(size.height, 1));
+      const vSpan = 0.42;
+      const uSpan = Math.min(0.95, vSpan * aspect * 0.5);
+      orthoTex.repeat.set(uSpan, vSpan);
+      orthoTex.offset.set(0.5 - uSpan / 2, 0.5 - vSpan / 2);
+    }
+  });
 
   if (!isDark || !texture) return null;
 
   return (
     <group>
-      {/* 4K deep-space starfield & fBM Milky Way dome */}
-      <mesh renderOrder={-100} frustumCulled={false} raycast={() => null}>
-        <sphereGeometry args={[42, 64, 40]} />
-        <meshBasicMaterial
-          map={texture}
-          side={THREE.BackSide}
-          depthWrite={false}
-          depthTest={true}
-          fog={false}
-          toneMapped={false}
-        />
-      </mesh>
+      {/* 4K deep-space starfield & fBM Milky Way (exact approved A1 art) */}
+      {isOrtho && orthoTex ? (
+        <mesh ref={quadRef} renderOrder={-100} frustumCulled={false} raycast={() => null}>
+          <planeGeometry args={[1, 1]} />
+          <meshBasicMaterial
+            map={orthoTex}
+            depthWrite={false}
+            depthTest={true}
+            fog={false}
+            toneMapped={false}
+          />
+        </mesh>
+      ) : (
+        <mesh renderOrder={-100} frustumCulled={false} raycast={() => null}>
+          <sphereGeometry args={[42, 64, 40]} />
+          <meshBasicMaterial
+            map={texture}
+            side={THREE.BackSide}
+            depthWrite={false}
+            depthTest={true}
+            fog={false}
+            toneMapped={false}
+          />
+        </mesh>
+      )}
       {/* Crisp Rayleigh cerulean atmospheric Fresnel limb halo */}
       {atmosMat && (
         <mesh renderOrder={-10} raycast={() => null}>

@@ -19,6 +19,7 @@ import { PointProbe } from '@/components/elements/PointProbe';
 import { LayerBar } from '@/components/elements/LayerBar';
 import { OceanAnalysisPanel } from '@/components/elements/OceanAnalysisPanel';
 import { MetadataModal } from '@/components/elements/MetadataModal';
+import { FeedbackModal } from '@/components/elements/FeedbackModal';
 import { DiffModal } from '@/components/elements/DiffModal';
 import { CommandPalette } from '@/components/elements/CommandPalette';
 import { ArrayGridModal } from '@/components/elements/ArrayGridModal';
@@ -719,35 +720,12 @@ const Plot = () => {
   const prevUniqueRep = useRef(false);
   const prevPlotTypeRef = useRef<string | null>(null);
   const prevShowRef = useRef<boolean>(false);
-  useEffect(()=>{ // Rotates flat back when changing away; auto-centers global Flat maps at centralLon (-150° default)
+  useEffect(()=>{ // Rotates flat back when changing away; keep original upstream default native unprojected view center
     usePlotStore.setState({rotateFlat: false})
     const prevType = prevPlotTypeRef.current;
-    const prevShow = prevShowRef.current;
     prevPlotTypeRef.current = plotType;
     prevShowRef.current = show;
     const thisUnique = ['sphere','point-cloud','volume'].includes(plotType)
-    const enteredFlat = plotType === 'flat' && show && (prevType !== 'flat' || !prevShow);
-    if (enteredFlat) {
-      const pState = usePlotStore.getState();
-      const gState = useGlobalStore.getState();
-      const { xIdx } = getAxisIndices();
-      const xArr = gState.dimArrays[xIdx];
-      const lonSpan = xArr?.length >= 2 ? Math.abs(Number(xArr[xArr.length - 1]) - Number(xArr[0])) : 0;
-      const isGlobalGeo = gState.borderCompatible && (pState.is360Deg || lonSpan >= 350);
-      if (isGlobalGeo && !pState.destCRS && !useAnalysisStore.getState().analysisMode) {
-        const lon0 = pState.centralLon ?? 160;
-        usePlotStore.setState({
-          nativeCRS: pState.nativeCRS || DEFAULT_NATIVE_CRS,
-          destCRS: `+proj=eqc +lon_0=${lon0} +datum=WGS84 +units=m +no_defs`,
-        });
-        requestAnimationFrame(() => {
-          reproject(540);
-          invalidate();
-        });
-        prevUniqueRep.current = thisUnique;
-        return;
-      }
-    }
     if ((thisUnique || prevUniqueRep.current != thisUnique)) reproject();
     prevUniqueRep.current = thisUnique;
     if (show) requestAnimationFrame(() => invalidate());
@@ -787,6 +765,7 @@ const Plot = () => {
       <PointProbe />
       <OceanAnalysisPanel />
       <MetadataModal />
+      <FeedbackModal />
       <DiffModal />
       <AnalysisOptions />
       <CommandPalette />
