@@ -16,107 +16,165 @@ function mulberry32(seed: number) {
   };
 }
 
+/** Fast tileable 2D value noise for seamless Milky Way galactic dust clouds. */
+function makeNoise2D(seed: number) {
+  const rand = mulberry32(seed);
+  const N = 64;
+  const g = new Float32Array(N * N);
+  for (let i = 0; i < g.length; i++) g[i] = rand();
+  const sample = (x: number, y: number) => {
+    const xi = ((Math.floor(x) % N) + N) % N;
+    const yi = ((Math.floor(y) % N) + N) % N;
+    const xf = x - Math.floor(x);
+    const yf = y - Math.floor(y);
+    const ux = xf * xf * (3 - 2 * xf);
+    const uy = yf * yf * (3 - 2 * yf);
+    const x1 = (xi + 1) % N;
+    const y1 = (yi + 1) % N;
+    const a = g[yi * N + xi];
+    const b = g[yi * N + x1];
+    const c = g[y1 * N + xi];
+    const d = g[y1 * N + x1];
+    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+  };
+  return (x: number, y: number) =>
+    sample(x, y) * 0.50 +
+    sample(x * 2.03 + 7.1, y * 2.01 + 3.4) * 0.28 +
+    sample(x * 4.07 + 13.7, y * 4.05 + 11.2) * 0.14 +
+    sample(x * 8.11 + 21.3, y * 8.09 + 5.9) * 0.08;
+}
+
 /**
- * A1 · Obsidian Atmospheric Halo deep-space backdrop (2048x1024 equirectangular).
- * Single BackSide sphere draw call (100% WebGPU-safe, zero square GL points):
- * - Deep midnight-obsidian gradient (#04060c -> #0a1220 -> #05070e, never harsh pure black)
- * - Whisper-soft multi-puff tilted galactic dust veil (2–5% luminance, slate-blue & subtle warm core)
- * - Multi-depth Kelvin star hierarchy (4,200 dust + 620 medium + 64 soft-halo guide stars)
+ * True-to-A1 Obsidian Atmospheric Halo sky dome (4096x2048 equirectangular).
+ * - Deep midnight-obsidian gradient (#04070e -> #0b1424 -> #04070e)
+ * - Clearly perceptible tilted Milky Way band with fBM nebulosity & dark dust rift
+ * - High-DPI crisp Kelvin starfield sized so stars stay razor-sharp at fov=50°
  */
 function buildStarfieldTexture(): THREE.CanvasTexture {
-  const w = 2048;
-  const h = 1024;
+  const w = 4096;
+  const h = 2048;
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d")!;
 
   const bg = ctx.createLinearGradient(0, 0, 0, h);
-  bg.addColorStop(0.0, "#04060c");
-  bg.addColorStop(0.32, "#070d18");
-  bg.addColorStop(0.5, "#0a1220");
-  bg.addColorStop(0.68, "#070d18");
-  bg.addColorStop(1.0, "#05070e");
+  bg.addColorStop(0.0, "#04070e");
+  bg.addColorStop(0.30, "#070f1c");
+  bg.addColorStop(0.50, "#0b1627");
+  bg.addColorStop(0.70, "#070f1c");
+  bg.addColorStop(1.0, "#04070e");
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  const rand = mulberry32(1602026);
+  // Render smooth fBM Milky Way galactic band + dark dust lane onto a compact grid and scale smoothly
+  const mwW = 512;
+  const mwH = 256;
+  const mwCanvas = document.createElement("canvas");
+  mwCanvas.width = mwW;
+  mwCanvas.height = mwH;
+  const mwCtx = mwCanvas.getContext("2d")!;
+  const img = mwCtx.createImageData(mwW, mwH);
+  const fbm = makeNoise2D(202601);
+  const fbmDust = makeNoise2D(99117);
 
-  // Subtle multi-layered galactic dust veil (tilted ~26°, ultra-restrained 2–5% opacity)
-  ctx.save();
-  ctx.translate(w * 0.5, h * 0.5);
-  ctx.rotate(-0.45);
-  for (let i = 0; i < 18; i++) {
-    const ox = (rand() - 0.5) * w * 1.05;
-    const oy = (rand() - 0.5) * h * 0.14;
-    const rx = 180 + rand() * 340;
-    const isWarmCore = Math.abs(ox) < w * 0.18 && rand() > 0.45;
-    const grad = ctx.createRadialGradient(ox, oy, 8, ox, oy, rx);
-    if (isWarmCore) {
-      grad.addColorStop(0.0, "rgba(168, 152, 140, 0.032)");
-      grad.addColorStop(0.45, "rgba(104, 128, 168, 0.018)");
-      grad.addColorStop(1.0, "rgba(0, 0, 0, 0)");
-    } else {
-      grad.addColorStop(0.0, "rgba(116, 148, 198, 0.036)");
-      grad.addColorStop(0.42, "rgba(74, 102, 152, 0.018)");
-      grad.addColorStop(1.0, "rgba(0, 0, 0, 0)");
+  for (let py = 0; py < mwH; py++) {
+    const v = py / mwH;
+    const lat = (v - 0.5) * Math.PI; // -pi/2 .. pi/2
+    for (let px = 0; px < mwW; px++) {
+      const u = px / mwW;
+      const lon = u * Math.PI * 2;
+      // Seamless galactic plane tilted ~28°
+      const galLat = Math.asin(
+        Math.max(-1, Math.min(1, Math.sin(lat) * Math.cos(0.49) - Math.cos(lat) * Math.sin(0.49) * Math.sin(lon - 0.7)))
+      );
+      const band = Math.exp(-(galLat * galLat) / (2 * 0.20 * 0.20));
+      if (band < 0.01) continue;
+
+      const nx = Math.cos(lon) * 2.8 + 4.0;
+      const ny = Math.sin(lon) * 2.8 + lat * 3.2 + 4.0;
+      const cloud = fbm(nx, ny);
+      const dust = fbmDust(nx * 1.9 + 2.3, ny * 2.4 - 1.1);
+      // Dark central dust rift inside the Milky Way core
+      const rift = Math.exp(-(galLat * galLat) / (2 * 0.055 * 0.055)) * Math.max(0, dust - 0.44) * 1.65;
+      const coreMod = 0.55 + 0.45 * Math.cos(lon - 1.9);
+      const lum = Math.max(0, band * coreMod * (0.28 + 0.92 * cloud) - rift * 0.55);
+
+      const idx = (py * mwW + px) * 4;
+      // Cool silver-cerulean galactic glow with whisper of warm core tone
+      const warm = Math.max(0, Math.min(1, cloud - 0.48)) * coreMod * 0.35;
+      img.data[idx] = Math.min(255, Math.round((86 + warm * 64) * lum));
+      img.data[idx + 1] = Math.min(255, Math.round((118 + warm * 24) * lum));
+      img.data[idx + 2] = Math.min(255, Math.round((168 - warm * 10) * lum));
+      img.data[idx + 3] = Math.min(255, Math.round(135 * lum));
     }
-    ctx.save();
-    ctx.scale(1.0, 0.34);
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(ox, oy / 0.34, rx, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
   }
+  mwCtx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  ctx.filter = "blur(6px)";
+  ctx.drawImage(mwCanvas, 0, 0, w, h);
+  ctx.filter = "none";
+  ctx.globalAlpha = 0.65;
+  ctx.drawImage(mwCanvas, 0, 0, w, h);
   ctx.restore();
 
-  // Natural Kelvin starlight palette (no neon rainbows)
+  const rand = mulberry32(1602026);
   const palette: [number, number, number][] = [
-    [224, 236, 255], // crisp blue-white
-    [255, 248, 236], // warm solar ivory
-    [198, 219, 252], // cool B/A star
-    [255, 228, 198], // gentle amber K star
-    [240, 244, 252], // neutral starlight
+    [226, 238, 255], // blue-white
+    [255, 249, 238], // warm solar ivory
+    [194, 218, 255], // cool B/A star
+    [255, 224, 188], // soft amber K star
+    [244, 247, 255], // neutral starlight
   ];
 
-  // 1) Faint deep background dust stars (4,200 pinpoints)
-  for (let i = 0; i < 4200; i++) {
+  // 1) Crisp background stars (6,500 — sized 0.7..1.2px at 4K so they survive fov=50° magnification!)
+  for (let i = 0; i < 6500; i++) {
     const x = rand() * w;
-    const y = (Math.acos(2 * rand() - 1) / Math.PI) * h;
+    // Slight realistic concentration along galactic band (~35% galactic, ~65% uniform sphere)
+    let y: number;
+    if (rand() < 0.38) {
+      const u = x / w;
+      const lon = u * Math.PI * 2;
+      const baseV = 0.5 + Math.atan(Math.tan(0.49) * Math.sin(lon - 0.7)) / Math.PI;
+      const scatter = (rand() + rand() + rand() - 1.5) * 0.14;
+      y = Math.max(0.01, Math.min(0.99, baseV + scatter)) * h;
+    } else {
+      y = (Math.acos(2 * rand() - 1) / Math.PI) * h;
+    }
     const [r, g, b] = palette[Math.floor(rand() * palette.length)];
-    const alpha = 0.11 + Math.pow(rand(), 2.3) * 0.30;
-    const rad = 0.32 + rand() * 0.34;
+    const alpha = 0.24 + Math.pow(rand(), 1.9) * 0.42;
+    const rad = 0.70 + rand() * 0.55;
     ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(x, y, rad, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 2) Medium crisp stars (620 stars)
-  for (let i = 0; i < 620; i++) {
+  // 2) Medium sharp stars (1,050)
+  for (let i = 0; i < 1050; i++) {
     const x = rand() * w;
     const y = (Math.acos(2 * rand() - 1) / Math.PI) * h;
     const [r, g, b] = palette[Math.floor(rand() * palette.length)];
-    const alpha = 0.34 + Math.pow(rand(), 1.7) * 0.44;
-    const rad = 0.52 + rand() * 0.42;
+    const alpha = 0.52 + Math.pow(rand(), 1.4) * 0.42;
+    const rad = 1.05 + rand() * 0.72;
     ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(x, y, rad, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 3) Restrained bright guide stars (64 crisp pinpoints with tight optical falloff)
-  for (let i = 0; i < 64; i++) {
+  // 3) Bright crisp guide stars (120 with tight optical radial falloff)
+  for (let i = 0; i < 120; i++) {
     const x = rand() * w;
     const y = (Math.acos(2 * rand() - 1) / Math.PI) * h;
     const [r, g, b] = palette[Math.floor(rand() * palette.length)];
-    const core = 0.65 + rand() * 0.42;
-    const halo = core * 2.9;
+    const core = 1.45 + rand() * 0.95;
+    const halo = core * 3.1;
     const grad = ctx.createRadialGradient(x, y, 0, x, y, halo);
-    grad.addColorStop(0.0, `rgba(${r},${g},${b},0.92)`);
-    grad.addColorStop(0.28, `rgba(${r},${g},${b},0.28)`);
-    grad.addColorStop(0.65, `rgba(${r},${g},${b},0.06)`);
+    grad.addColorStop(0.0, `rgba(${r},${g},${b},1.0)`);
+    grad.addColorStop(0.24, `rgba(${r},${g},${b},0.42)`);
+    grad.addColorStop(0.58, `rgba(${r},${g},${b},0.10)`);
     grad.addColorStop(1.0, `rgba(${r},${g},${b},0)`);
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -127,15 +185,18 @@ function buildStarfieldTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
   tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
 }
 
 /**
- * Whisper-soft Rayleigh atmospheric Fresnel halo hugging Earth's horizon limb.
- * Outer BackSide shell (R=1.10): intensity peaks just outside the globe limb (R=1.00)
- * and feathers cleanly to 0 at R=1.10 — zero harsh neon ring.
+ * Refined Rayleigh atmospheric Fresnel limb halo matching A1 concept mockup.
+ * Outer BackSide shell (R=1.085): icy cerulean scatter hugging Earth's horizon line,
+ * feathering smoothly to zero before reaching outer shell edge.
  */
 function createAtmosphereMaterial(): THREE.NodeMaterial {
   const mat = new THREE.NodeMaterial();
@@ -146,9 +207,9 @@ function createAtmosphereMaterial(): THREE.NodeMaterial {
   mat.blending = THREE.AdditiveBlending;
   mat.colorNode = Fn(() => {
     const ndv = abs(dot(normalize(normalView), normalize(positionViewDirection)));
-    const rim = pow(clamp(ndv.mul(2.35), float(0.0), float(1.0)), float(3.2));
-    const scatterColor = vec3(0.42, 0.66, 0.90);
-    return vec4(scatterColor.mul(rim).mul(0.55), rim.mul(0.52));
+    const rim = pow(clamp(ndv.mul(2.45), float(0.0), float(1.0)), float(2.85));
+    const scatterColor = vec3(0.48, 0.76, 1.0);
+    return vec4(scatterColor.mul(rim).mul(0.88), rim.mul(0.82));
   })();
   return mat;
 }
@@ -187,9 +248,9 @@ export const Starfield: React.FC = () => {
 
   return (
     <group>
-      {/* Deep-space starfield dome */}
+      {/* 4K deep-space starfield & fBM Milky Way dome */}
       <mesh renderOrder={-100} frustumCulled={false} raycast={() => null}>
-        <sphereGeometry args={[42, 48, 32]} />
+        <sphereGeometry args={[42, 64, 40]} />
         <meshBasicMaterial
           map={texture}
           side={THREE.BackSide}
@@ -199,10 +260,10 @@ export const Starfield: React.FC = () => {
           toneMapped={false}
         />
       </mesh>
-      {/* Restrained Rayleigh atmospheric Fresnel rim halo */}
+      {/* Crisp Rayleigh cerulean atmospheric Fresnel limb halo */}
       {atmosMat && (
         <mesh renderOrder={-10} raycast={() => null}>
-          <sphereGeometry args={[1.10, 64, 48]} />
+          <sphereGeometry args={[1.085, 64, 48]} />
           <primitive object={atmosMat} attach="material" />
         </mesh>
       )}
