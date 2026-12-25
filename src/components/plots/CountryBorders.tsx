@@ -2,7 +2,7 @@
 import { useAnalysisStore } from '@/stores/AnalysisStore';
 import { useGlobalStore } from '@/stores/GlobalStore';
 import { usePlotStore } from '@/stores/PlotStore';
-import { useGeoDimAxis, useAxisIndices } from '@/hooks';
+import { useDimAxis, useGeoDimAxis, useAxisIndices } from '@/hooks';
 import { detectVolumeAxisLayout } from '@/lib/axisOrientation';
 import { useFrame } from '@react-three/fiber';
 import proj4, { Converter } from 'proj4';
@@ -13,24 +13,46 @@ import { sampleCRS } from '@/gpu/textures/ProjectionUtils';
 import { createBorderMaterial } from '@/gpu/tsl/borders';
 import { uniformUpdater } from '@/gpu/tsl/utils/uniformUpdater';
 
-function toSegments(coords: [number, number][], toXYZ: (lon:number, lat:number)=>THREE.Vector3, span = 1.) {
-    const segments: THREE.Vector3[][] = [[]];
-    let prevLon: number | null = null;
-    for (const [lon, lat] of coords) {
-        const newPos = toXYZ(lon, lat)
-        const newLon = newPos.x
-        if (prevLon !== null && Math.abs(newLon - prevLon) > span) {
-            // const closerToOne = Math.abs(newLon - 1) < Math.abs(newLon + 1);
-            // newPos.x = closerToOne ? -1 : 1
-            // segments[segments.length - 1].push(newPos);
-            segments.push([]); // jump detected -> start new line
-            prevLon = newLon;
-            continue;
+function appendSegmentPairs(
+    out: number[],
+    coords: [number, number][],
+    toXYZ: (lon: number, lat: number) => THREE.Vector3,
+    span = 1.0
+) {
+    let prev: THREE.Vector3 | null = null;
+    for (let i = 0; i < coords.length; i++) {
+        const [lon, lat] = coords[i];
+        const cur = toXYZ(lon, lat);
+        if (prev !== null && Math.abs(cur.x - prev.x) <= span) {
+            out.push(prev.x, prev.y, prev.z, cur.x, cur.y, cur.z);
         }
-        segments[segments.length - 1].push(newPos);
-        prevLon = newLon;
+        prev = cur;
     }
-    return segments.filter(seg => seg.length > 1);
+}
+
+// Module-level JSON cache so switching datasets or remounting never re-fetches/re-parses GeoJSON
+let cachedWorldFeatures: any[] | null = null;
+let cachedTenDashFeatures: any[] | null = null;
+let cachedLoadPromise: Promise<[any[], any[]]> | null = null;
+
+function loadStandardBorders(): Promise<[any[], any[]]> {
+    if (cachedWorldFeatures && cachedTenDashFeatures) {
+        return Promise.resolve([cachedWorldFeatures, cachedTenDashFeatures]);
+    }
+    if (!cachedLoadPromise) {
+        cachedLoadPromise = Promise.all([
+            fetch('./world_countries_chn.json').then((r) => r.json()).then((d) => d.features ?? []),
+            fetch('./china_ten_dash_line.json').then((r) => r.json()).then((d) => d.features ?? []),
+        ]).then(([world, tdl]) => {
+            cachedWorldFeatures = world;
+            cachedTenDashFeatures = tdl;
+            return [world, tdl] as [any[], any[]];
+        }).catch((err) => {
+            cachedLoadPromise = null;
+            throw err;
+        });
+    }
+    return cachedLoadPromise;
 }
 
 function Reproject([x, y] : [number, number], xBounds: [number, number], yBounds: [number, number], proj : Converter | undefined){
@@ -56,10 +78,9 @@ function Reproject([x, y] : [number, number], xBounds: [number, number], yBounds
     return [newX, newY, 0] // I don't know why y is still half x 2 (which was for the original lat/lon aspect) also works for new CRS
 }
 
-function Spherize([lon, lat] : [number, number]){
+function Spherize([lon, lat] : [number, number], radius = 1.001){
     const radLat = lat*Math.PI/180;
     const radLon = lon*Math.PI/180;
-    const radius = 1.001;
     const x = Math.cos(radLat) * Math.cos(radLon);
     const y = Math.sin(radLat);
     const z = Math.cos(radLat) * Math.sin(radLon);
@@ -73,14 +94,19 @@ function wrapLon(lon: number, bounds: [number, number], bypass?:boolean) {
     return ((lon - bounds[0]) % span + span) % span + bounds[0];
 }
 
-function Borders({features}:{features: any}){
+function Borders({ features, radius = 1.001, zOffset = 0, colorHex }: { features: any[]; radius?: number; zOffset?: number; colorHex?: string }){
     const { plotType, nativeCRS, destCRS } = usePlotStore(useShallow(s => ({
         plotType:s.plotType, nativeCRS:s.nativeCRS, destCRS:s.destCRS
     })))
     const {remapTexture, remapBorders, flipY} = useGlobalStore(useShallow(s => ({
         remapTexture:s.remapTexture, remapBorders:s.remapBorders, flipY:s.flipY
     })))
-    const {xArray, yArray} = useGeoDimAxis()
+    const geoAxis = useGeoDimAxis();
+    const dimAxis = useDimAxis();
+    // When FlatMap is reprojected (remapTexture set), proj.forward() returns projected meters matching dimAxis.
+    // On Sphere/Volume/PointCloud/unprojected FlatMap, bounds are geographic degrees from geoAxis.
+    const xArray = remapTexture ? dimAxis.xArray : geoAxis.xArray;
+    const yArray = remapTexture ? dimAxis.yArray : geoAxis.yArray;
     const [xBounds, yBounds] = useMemo(()=>{ 
         if (!xArray?.length || !yArray?.length || xArray.length < 2 || yArray.length < 2) {
             return [[-180, 180] as [number, number], [-90, 90] as [number, number]]
@@ -94,92 +120,65 @@ function Borders({features}:{features: any}){
         return [[minX - dx, maxX + dx] as [number, number], [minY - dy, maxY + dy] as [number, number]]
     },[xArray, yArray])
     const spherize = plotType ==='sphere'
-    function toXYZ(lon: number, lat: number){
-        const [x, y, z] = spherize
-        ? Spherize([ -lon, lat])
-        : Reproject([wrapLon(lon, xBounds, Boolean(remapTexture)), lat],xBounds,yBounds, proj);
-        
-        return new THREE.Vector3(x, y, z);
-    }
-	const proj = useMemo(()=>{
+    const proj = useMemo(()=>{
 		try{
-			const proj = proj4(nativeCRS as string, destCRS as string)
-			return proj
-		} catch (err) {
+			return proj4(nativeCRS as string, destCRS as string)
+		} catch {
 			return undefined
 		}
 	},[nativeCRS, destCRS])
 
-    const lineShaderMat = useMemo(() => createBorderMaterial(), [])
-    const lineGeometries:THREE.BufferGeometry<THREE.NormalBufferAttributes, THREE.BufferGeometryEventMap>[] = useMemo(() => {
-    	return features.flatMap((feature: any, i: number) => {
-			const lines: THREE.BufferGeometry<THREE.NormalBufferAttributes, THREE.BufferGeometryEventMap>[] = [];
-			if (feature.geometry.type === 'LineString') {
-				const segments = toSegments(feature.geometry.coordinates, toXYZ);
-                segments.forEach(points => {
-                    const positions = new Float32Array(points.length * 3);
-                    points.forEach((p, i) => positions.set([p.x, p.y, p.z], i * 3));
-                    const geometry = new THREE.BufferGeometry();
-                    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-                    lines.push(geometry);
-                });
-			} else if (feature.geometry.type === 'MultiPolygon') {
-				const islands = feature.geometry.coordinates;
-				islands.forEach((island: number[][][], idx: number) => {
-					island.forEach((ring) => {
-						const segments = toSegments(ring as [number, number][], toXYZ);
-                        segments.forEach(points => {
-                            const positions = new Float32Array(points.length * 3);
-                            points.forEach((p, i) => positions.set([p.x, p.y, p.z], i * 3));
-                            const geometry = new THREE.BufferGeometry();
-                            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-                            lines.push(geometry);
-                        });
-					});
-					
-				});
-			} else {
-				const polygons =
-					feature.geometry.type === 'Polygon'
-					? [feature.geometry.coordinates]
-					: feature.geometry.coordinates;
-				polygons.forEach((polygon: number[][][]) => {
-					polygon.forEach((ring: number[][]) => {
-                        const segments = toSegments(ring as [number, number][], toXYZ);
-                        segments.forEach(points => {
-                            const positions = new Float32Array(points.length * 3);
-                            points.forEach((p, i) => positions.set([p.x, p.y, p.z], i * 3));
-                            const geometry = new THREE.BufferGeometry();
-                            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-                            lines.push(geometry);
-                        });
-					});
-			});
-        }
-        return lines;
-    });
-    }, [features, spherize, xBounds, remapTexture, remapBorders, flipY, yBounds, proj]);
+    const lineShaderMat = useMemo(() => createBorderMaterial(colorHex), [colorHex])
 
-    const lines = useMemo(() => {
-        const results: any[] = []
-            lineGeometries.forEach((geom: THREE.BufferGeometry, idx: number) => {
-                const line = new THREE.Line(geom, lineShaderMat);
-                    results.push(<primitive key={`border-${idx}`} object={line} />);
-            });
-            return results
-    }, [lineGeometries, lineShaderMat, spherize]);
+    // Merge all borders into ONE single THREE.LineSegments buffer (cuts ~500 draw calls down to 1 -> silky 60fps!)
+    const mergedGeometry = useMemo(() => {
+        const toXYZ = (lon: number, lat: number) => {
+            if (spherize) {
+                const [x, y, z] = Spherize([-lon, lat], radius);
+                return new THREE.Vector3(x, y, z);
+            }
+            const [x, y, z] = Reproject([wrapLon(lon, xBounds, Boolean(remapTexture)), lat], xBounds, yBounds, proj);
+            return new THREE.Vector3(x, y, z + zOffset);
+        };
+
+        const positions: number[] = [];
+        for (let fi = 0; fi < features.length; fi++) {
+            const geom = features[fi]?.geometry;
+            if (!geom) continue;
+            if (geom.type === 'LineString') {
+                appendSegmentPairs(positions, geom.coordinates, toXYZ);
+            } else if (geom.type === 'MultiLineString') {
+                for (let li = 0; li < geom.coordinates.length; li++) {
+                    appendSegmentPairs(positions, geom.coordinates[li], toXYZ);
+                }
+            } else if (geom.type === 'Polygon') {
+                for (let ri = 0; ri < geom.coordinates.length; ri++) {
+                    appendSegmentPairs(positions, geom.coordinates[ri], toXYZ);
+                }
+            } else if (geom.type === 'MultiPolygon') {
+                for (let pi = 0; pi < geom.coordinates.length; pi++) {
+                    const poly = geom.coordinates[pi];
+                    for (let ri = 0; ri < poly.length; ri++) {
+                        appendSegmentPairs(positions, poly[ri], toXYZ);
+                    }
+                }
+            }
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        return geometry;
+    }, [features, spherize, radius, zOffset, xBounds, remapTexture, remapBorders, flipY, yBounds, proj]);
+
+    const lineSegments = useMemo(() => new THREE.LineSegments(mergedGeometry, lineShaderMat), [mergedGeometry, lineShaderMat]);
+
     // --- CLEANUP --- //
-    useEffect(()=>()=>{ lineShaderMat.dispose() },[lineShaderMat])
-	useEffect(()=>()=>{ lineGeometries.forEach(val => val.dispose()) },[lineGeometries])
-    return (
-        <>
-            {lines}
-        </>
-    )
+    useEffect(() => () => { lineShaderMat.dispose() }, [lineShaderMat])
+	useEffect(() => () => { mergedGeometry.dispose() }, [mergedGeometry])
+    return <primitive object={lineSegments} />
 }
 const CountryBorders = () => {
-    const [coastLines, setCoastLines] = useState<any>(null)
-    const [borders, setBorders] = useState<any>(null)
+    const [worldFeatures, setWorldFeatures] = useState<any[] | null>(cachedWorldFeatures)
+    const [tenDashFeatures, setTenDashFeatures] = useState<any[] | null>(cachedTenDashFeatures)
     const [swapSides, setSwapSides] = useState<boolean>(false)
 
     const {dataShape, shape, borderCompatible, dimNames, dimUnits} = useGlobalStore(useShallow(s => ({
@@ -205,13 +204,13 @@ const CountryBorders = () => {
         }
     })
     useEffect(()=>{
-        fetch('./ne_110m_coastline.json')
-        .then(res => res.json())
-        .then(data => setCoastLines(data.features));
-
-        fetch('./ne_110m_admin_0_countries.json')
-        .then(res => res.json())
-        .then(data => setBorders(data.features));
+        let alive = true;
+        loadStandardBorders().then(([world, tdl]) => {
+            if (!alive) return;
+            setWorldFeatures(world);
+            setTenDashFeatures(tdl);
+        }).catch(() => {});
+        return () => { alive = false; };
     },[])
 
     const isPC = plotType == 'point-cloud'
@@ -233,8 +232,8 @@ const CountryBorders = () => {
                 position={(spherize || isFlatMap) ? [0,0,(isFlatMap ? 0.001 : 0)] : [0, 0, (plotType === 'volume' && volLayout === 'depth') ? zRange[1]*depthScale : (swapSides ? zRange[0]*depthScale : zRange[1]*depthScale)]}
                 rotation={[0, 0, 0]} 
             >
-                {coastLines && <Borders features={coastLines} />}
-                {borders && <Borders features={borders} />}
+                {worldFeatures && <Borders features={worldFeatures} radius={1.0012} />}
+                {tenDashFeatures && <Borders features={tenDashFeatures} radius={1.0022} zOffset={0.0012} colorHex="#b91c1c" />}
             </group>
         </group>
     )

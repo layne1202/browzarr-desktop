@@ -204,6 +204,9 @@ export function prepareCleanToolMode(target: ToolModeTarget): void {
     useGlobalStore.setState({ timeSeries: {}, dimCoords: {} });
   }
 
+  if (target !== "modal") {
+    useAnalysisStore.getState().setShowAnalysisPanel(false);
+  }
   usePlotStore.setState(baseCleanup);
   try {
     invalidate();

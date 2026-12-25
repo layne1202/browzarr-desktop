@@ -637,6 +637,8 @@ function buildAppMenu() {
     {
       label: en ? "Tools(&T)" : "工具(&T)",
       submenu: [
+        { label: en ? "Stats & Compute" : "统计与运算", click: () => sendAction("tool-stats") },
+        { type: "separator" },
         { label: en ? "Array Grid" : "数组表格", accelerator: "CmdOrCtrl+G", click: () => sendAction("tool-grid") },
         { label: en ? "Split Compare" : "分屏对比", click: () => sendAction("tool-split") },
         { label: en ? "Dual-File Diff" : "双文件差值", click: () => sendAction("tool-diff") },

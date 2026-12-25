@@ -99,6 +99,11 @@ export const CommandPalette = () => {
       }))),
 
       // Analysis & view tools
+      { id: "tool-stats", keywords: "stats compute math operation mean std slope corr 统计 运算 计算 均值", labelZh: "统计与运算（GPU 降维 / 卷积 / 相关性）", labelEn: "Stats & Compute (GPU Ops)", categoryZh: "工具", categoryEn: "Tools", run: () => {
+        if (!useGlobalStore.getState().plotOn) return;
+        prepareCleanToolMode("modal");
+        import("@/stores/AnalysisStore").then(({ useAnalysisStore }) => useAnalysisStore.getState().setShowAnalysisPanel(true));
+      } },
       { id: "tool-xsec", keywords: "section slice 截面 剖面", labelZh: "打开/关闭 2D/3D 截面图", labelEn: "Toggle Cross-Section Panel", categoryZh: "工具", categoryEn: "Tools", run: () => {
         const next = !ps().showCrossSection;
         if (next) {

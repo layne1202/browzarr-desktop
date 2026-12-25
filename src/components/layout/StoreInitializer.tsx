@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useGlobalStore } from "@/stores/GlobalStore";
 import { useZarrStore } from '@/stores/ZarrStore';
 import { usePlotStore } from "@/stores/PlotStore";
+import { useAnalysisStore } from "@/stores/AnalysisStore";
 import { loadNetCDF, NETCDF_EXT_REGEX } from "@/data/loaders/loadNetCDF";
 import { loadNativeNetCDF, loadMultiNativeNetCDF, isNativeBackendAvailable } from "@/data/loaders/loadNativeNetCDF";
 import { downloadWorkspaceProject, parseWorkspaceProject, serializeWorkspaceProject } from "@/lib/workspaceProject";
@@ -250,6 +251,12 @@ function StoreInitializerInner() {
 					case "view-sphere": ps.setPlotType("sphere"); ps.setUseOrtho(false); break;
 					case "view-flat": ps.setPlotType("flat"); ps.setUseOrtho(true); break;
 					case "view-volume": ps.setPlotType("volume"); ps.setUseOrtho(false); break;
+					case "tool-stats": {
+						if (!useGlobalStore.getState().plotOn) break;
+						prepareCleanToolMode("modal");
+						useAnalysisStore.getState().setShowAnalysisPanel(true);
+						break;
+					}
 					case "tool-grid": prepareCleanToolMode("modal"); ps.setShowArrayGrid(true); break;
 					case "tool-split": prepareCleanToolMode("modal"); ps.setShowSplitCompare(true); break;
 					case "tool-diff": prepareCleanToolMode("modal"); ps.setShowDiffModal(true); break;

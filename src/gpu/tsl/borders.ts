@@ -1,7 +1,7 @@
-import { Discard, Fn, If, positionGeometry, vec2, vec4 } from 'three/tsl'
+import { Discard, Fn, If, positionGeometry, uniform, vec2, vec4 } from 'three/tsl'
 import * as THREE from 'three/webgpu'
 import * as u from './utils/uniforms'
-const colorShader = Fn(() =>{
+const colorShader = (fixedColor?: THREE.Color) => Fn(() =>{
     const p = positionGeometry.xy.mul(vec2(1, u.borderYScale));
     const outOfBounds = p.x.greaterThan(u.flatBounds.x.negate())
         .or(p.x.lessThan(u.flatBounds.y.negate()))
@@ -10,10 +10,11 @@ const colorShader = Fn(() =>{
 	If( u.trim.and(outOfBounds), () => {
 	    Discard();
     });
-    return vec4(u.borderColor, 1);
+    return vec4(fixedColor ? uniform(fixedColor) : u.borderColor, 1);
 })
-export function createBorderMaterial(){
+export function createBorderMaterial(colorHex?: string){
     const material = new THREE.NodeMaterial()
-    material.colorNode = colorShader();
+    const fixedColor = colorHex ? new THREE.Color(colorHex).convertLinearToSRGB() : undefined;
+    material.colorNode = colorShader(fixedColor)();
     return material
 }

@@ -154,10 +154,8 @@
 }
 
 .analysis-info{
-  top: -50px;
-  right: calc(100% + 2px);
   display: grid;
-  gap: 5px;
+  gap: 8px;
 }
 
 .analysis-info th{

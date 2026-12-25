@@ -16,6 +16,7 @@ type AnalysisState = {
   analysisShape: number[]; // The shape of the analysisArray
   customShader: string | undefined;
   useEditor: boolean;
+  showAnalysisPanel: boolean;
   executeCustom: boolean;
   outputShape: number[];
   analysisInfo: {operation: string | undefined, kernelOp: string | undefined, axis: number, reverse: boolean, kernelShape:{size: number, depth:number}} | undefined;
@@ -34,6 +35,7 @@ type AnalysisState = {
   setAnalysisShape: (analysisShape: number[]) => void;
   setCustomShader: (customShader: string | undefined) => void;
   setOutPutShape: (outputShape: number[]) => void;
+  setShowAnalysisPanel: (showAnalysisPanel: boolean) => void;
   setAnalysisInfo: (analysisInfo: {operation: string | undefined, kernelOp: string | undefined, axis: number, reverse: boolean, kernelShape:{size: number, depth:number}}) => void;
 }
 
@@ -51,6 +53,7 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
   analysisShape: [],
   customShader: undefined,
   useEditor: false,
+  showAnalysisPanel: false,
   executeCustom:false,
   outputShape: [],
   analysisInfo:undefined,
@@ -69,5 +72,6 @@ export const useAnalysisStore = create<AnalysisState>((set) => ({
   setAnalysisShape: (analysisShape) => set({ analysisShape }),
   setCustomShader: (customShader) => set({ customShader }),
   setOutPutShape: (outputShape) => set({ outputShape }),
+  setShowAnalysisPanel: (showAnalysisPanel) => set({ showAnalysisPanel }),
   setAnalysisInfo: (analysisInfo) => set({ analysisInfo })
 }));

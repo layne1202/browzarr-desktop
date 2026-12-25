@@ -27,7 +27,8 @@ import { PythonExportModal } from '@/components/elements/PythonExportModal';
 import { VectorPanel } from '@/components/elements/VectorPanel';
 import { VectorOverlay } from '@/components/plots/VectorOverlay';
 import { TransectLineOverlay } from '@/components/plots/TransectLineOverlay';
-import { Starfield } from '@/components/plots/Starfield';
+import { Starfield, prewarmStarfield } from '@/components/plots/Starfield';
+import AnalysisOptions from '@/components/layout/MainPanel/AnalysisOptions';
 import { createDataTexture as reloadDataTex } from '@/gpu/textures';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useAxisIndices, useDataFetcher } from '@/hooks';
@@ -229,8 +230,8 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     ).normalize();
   };
 
-  // Frame-hitch-proof animation driver: clamps dt <= 42ms and skips initial shader-compile hitch
-  // so WebGPU compiles or reproject() NEVER eat half the animation or cause jumpy skips.
+  // Frame-hitch-proof animation driver: absorbs shader-compile stalls completely
+  // and keeps frame deltas silky <= 33.3ms so Sphere reveals never stutter or skip.
   const runCameraTimeline = (duration: number, onFrame: (rawT: number) => void) => {
     if (animCancelRef.current !== null) {
       cancelAnimationFrame(animCancelRef.current);
@@ -238,7 +239,7 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     }
     let elapsed = 0;
     let lastTime = 0;
-    let warmupFrames = 2;
+    let warmupFrames = 3;
     const controls = orbitRef.current;
     const prevDamping = controls?.enableDamping ?? true;
     if (controls) controls.enableDamping = false;
@@ -256,10 +257,14 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
         animCancelRef.current = requestAnimationFrame(step);
         return;
       }
-      const dt = lastTime > 0 ? Math.max(0, time - lastTime) : 16.67;
+      const rawDt = lastTime > 0 ? Math.max(0, time - lastTime) : 16.67;
       lastTime = time;
-      // Tighter 50ms frame clamp yields silkier motion across shader-compile hitches
-      elapsed = Math.min(duration, elapsed + Math.min(dt, 50));
+      // If a one-off GPU shader compile stall froze a frame (>120ms), absorb it without advancing timeline
+      if (rawDt > 120) {
+        animCancelRef.current = requestAnimationFrame(step);
+        return;
+      }
+      elapsed = Math.min(duration, elapsed + Math.min(rawDt, 33.34));
       const rawT = duration > 0 ? elapsed / duration : 1;
       onFrame(rawT);
       if (rawT < 1) {
@@ -761,6 +766,7 @@ const Plot = () => {
       u.maskTexture.value.needsUpdate = true;
     }
     SetTextures()
+    prewarmStarfield()
   },[])
   const Nav = useMemo(()=>Navbar,[])
   return (
@@ -782,6 +788,7 @@ const Plot = () => {
       <OceanAnalysisPanel />
       <MetadataModal />
       <DiffModal />
+      <AnalysisOptions />
       <CommandPalette />
       <ArrayGridModal />
       <SplitCompareModal />

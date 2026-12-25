@@ -7,7 +7,7 @@ import { Button } from '../ui';
 import { useT } from '@/lib/i18n';
 import './css/WelcomeSplash.css';
 
-const WelcomeSplash = () => {
+const WelcomeSplash = ({ ready = true }: { ready?: boolean }) => {
 	const [hideSplash, setHideSplash] = useState(true)
 	useEffect(()=>{
 		const cookieVal = getCookie("hideSplash") as boolean | undefined
@@ -15,10 +15,16 @@ const WelcomeSplash = () => {
 	},[])
 
 	return (
-		<>
-		{!hideSplash && <Welcome setHideSplash={setHideSplash} />}
-		{hideSplash && <MainLogo style={{maxWidth:'500px'}}/>}
-		</>
+		<div
+			style={{
+				opacity: ready ? 1 : 0,
+				transition: 'opacity 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+				pointerEvents: ready ? 'auto' : 'none',
+			}}
+		>
+			{!hideSplash && <Welcome setHideSplash={setHideSplash} />}
+			{hideSplash && <MainLogo style={{maxWidth:'500px'}}/>}
+		</div>
 	)
 }
 

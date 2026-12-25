@@ -1,13 +1,14 @@
 'use client';
 
 import React, { useEffect, useState, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useAnalysisStore } from '@/stores/AnalysisStore';
 import { useGlobalStore } from '@/stores/GlobalStore';
 import { useZarrStore } from '@/stores/ZarrStore';
 import { useShallow } from 'zustand/shallow';
 import '../css/MainPanel.css';
 import { PiMathOperationsBold } from "react-icons/pi";
-import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
+import { X } from "lucide-react";
 import {Hider, KernelVisualizer, QuickTip, Button, Input} from "@/components/ui";
 import { BsFillQuestionCircleFill, BsBoxArrowLeft } from "react-icons/bs";
 import { Switch } from '@/components/ui/switch';
@@ -23,7 +24,6 @@ import {
 } from '@/components/ui/select';
 import { RxReset } from "react-icons/rx";
 import { Analysis } from '@/gpu/Analysis';
-import { PanelButton, usePanelSide } from './PanelButton';
 import { translateOp, useT } from '@/lib/i18n';
 
 const singleVarReductionOps = ['Mean', 'Min', 'Max', 'Standard Deviation', 'Linear Slope']
@@ -70,8 +70,8 @@ const AnalysisOptions = () => {
 	const [newDim, setNewDim] = useState(0)
 	const [reverse, setReverse] = useState(false);
 	const {useTwo, 
-		variable2, analysisMode, valueScalesOrig, analysisDim, originalScalingFactor,
-		setAxis, setUseTwo,	setVariable2, setAnalysisMode,
+		variable2, analysisMode, valueScalesOrig, analysisDim, originalScalingFactor, showAnalysisPanel,
+		setAxis, setUseTwo,	setVariable2, setAnalysisMode, setShowAnalysisPanel,
 		setAnalysisStore, setAnalysisDim, setAnalysisInfo
 	} = useAnalysisStore(useShallow(s => s));
 	const reFetch = useZarrStore(s => s.reFetch)
@@ -89,6 +89,15 @@ const AnalysisOptions = () => {
 		};
 		checkWebGPU();
 	}, [plotOn]);
+
+	useEffect(() => {
+		if (!showAnalysisPanel) return;
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') setShowAnalysisPanel(false);
+		};
+		window.addEventListener('keydown', onKey);
+		return () => window.removeEventListener('keydown', onKey);
+	}, [showAnalysisPanel, setShowAnalysisPanel]);
 
 	useEffect(()=>{ // Changing stores makes it so you can't use two variable operations.
 		setIncompatible(initStore != previousStore.current)
@@ -110,20 +119,28 @@ const AnalysisOptions = () => {
 		setAnalysisMode(false)
 	},[variable])
 
-	const popoverSide = usePanelSide();
-  return (
-      <Popover>
-        <PopoverTrigger asChild>
-          <PanelButton
-            icon={<PiMathOperationsBold className="size-8"/>}
-            tooltip={t.applyOperations}
-            disabled={!plotOn}
-          />
-        </PopoverTrigger>
-        <PopoverContent
-          side={popoverSide}
-          className="analysis-info select-none"
+	if (!showAnalysisPanel || typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/35 backdrop-blur-[2px] p-4"
+      onClick={(e) => { if (e.target === e.currentTarget) setShowAnalysisPanel(false); }}
+    >
+      <div className="analysis-info relative select-none w-[min(360px,92vw)] max-h-[86vh] overflow-y-auto rounded-2xl border border-border/70 bg-popover/95 backdrop-blur-xl shadow-2xl p-4 flex flex-col gap-3">
+        <div className="flex items-center justify-between border-b border-border/50 pb-2.5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            <PiMathOperationsBold className="size-4 text-sky-400" />
+            <span>{t.applyOperations}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowAnalysisPanel(false)}
+            className="h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer transition-colors"
+            aria-label="Close"
           >
+            <X className="size-4" />
+          </button>
+        </div>
           {showError ? (
             <div className="m-0 p-5 font-sans flex-column justify-center items-center">
               <span className="text-5xl mb-4 block self-center">⚠️</span>
@@ -322,6 +339,7 @@ const AnalysisOptions = () => {
 			</div>
               <Button
                 onClick={()=>{
+                  setShowAnalysisPanel(false);
                   useAnalysisStore.setState({useEditor:true})
                 }}
                 className='cursor-pointer'
@@ -351,15 +369,16 @@ const AnalysisOptions = () => {
 					}
 				  })
 				  Analysis();
+                  setShowAnalysisPanel(false);
                 }}
               >
                 {t.execute}
               </Button>
             </>
           )}
-        </PopoverContent>
-      </Popover>
-
+      </div>
+    </div>,
+    document.body
   );
 };
 

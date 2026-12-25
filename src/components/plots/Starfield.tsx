@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo } from "react";
+import React, { useMemo } from "react";
 import * as THREE from "three/webgpu";
 import { Fn, abs, clamp, dot, float, normalize, normalView, positionViewDirection, pow, vec3, vec4 } from "three/tsl";
 import { useTheme } from "next-themes";
@@ -110,11 +110,17 @@ function buildStarfieldTexture(): THREE.CanvasTexture {
     }
   }
   mwCtx.putImageData(img, 0, 0);
+  // Blur at 512x256 (64x fewer pixels than blurring the 4096x2048 canvas) for zero-stutter Sphere entry
+  const mwBlur = document.createElement("canvas");
+  mwBlur.width = mwW;
+  mwBlur.height = mwH;
+  const mwBlurCtx = mwBlur.getContext("2d")!;
+  mwBlurCtx.filter = "blur(1.2px)";
+  mwBlurCtx.drawImage(mwCanvas, 0, 0);
+  mwBlurCtx.filter = "none";
   ctx.save();
   ctx.globalCompositeOperation = "screen";
-  ctx.filter = "blur(6px)";
-  ctx.drawImage(mwCanvas, 0, 0, w, h);
-  ctx.filter = "none";
+  ctx.drawImage(mwBlur, 0, 0, w, h);
   ctx.globalAlpha = 0.65;
   ctx.drawImage(mwCanvas, 0, 0, w, h);
   ctx.restore();
@@ -214,6 +220,38 @@ function createAtmosphereMaterial(): THREE.NodeMaterial {
   return mat;
 }
 
+// Module-level singleton cache: eliminates 4K procedural canvas regeneration & GPU re-upload on view switch
+let cachedStarTexture: THREE.CanvasTexture | null = null;
+let cachedAtmosMat: THREE.NodeMaterial | null = null;
+
+function getOrBuildStarTexture(): THREE.CanvasTexture | null {
+  if (typeof document === "undefined") return null;
+  if (!cachedStarTexture) {
+    cachedStarTexture = buildStarfieldTexture();
+  }
+  return cachedStarTexture;
+}
+
+function getOrBuildAtmosMat(): THREE.NodeMaterial | null {
+  if (typeof document === "undefined") return null;
+  if (!cachedAtmosMat) {
+    cachedAtmosMat = createAtmosphereMaterial();
+  }
+  return cachedAtmosMat;
+}
+
+/** Pre-warm the 4K starfield texture during idle time so the first Sphere reveal never hitches. */
+export function prewarmStarfield() {
+  if (typeof window === "undefined" || cachedStarTexture) return;
+  const run = () => { getOrBuildStarTexture(); };
+  if ("requestIdleCallback" in window) {
+    (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number })
+      .requestIdleCallback(run, { timeout: 1500 });
+  } else {
+    setTimeout(run, 200);
+  }
+}
+
 /**
  * Renders the A1 Obsidian Atmospheric Halo backdrop ONLY in Sphere view and dark theme.
  * Non-interactive (raycast disabled) and never obscures ocean data or UI.
@@ -222,27 +260,8 @@ export const Starfield: React.FC = () => {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme !== "light";
 
-  const texture = useMemo(() => {
-    if (typeof document === "undefined") return null;
-    return buildStarfieldTexture();
-  }, []);
-
-  const atmosMat = useMemo(() => {
-    if (typeof document === "undefined") return null;
-    return createAtmosphereMaterial();
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      texture?.dispose();
-    };
-  }, [texture]);
-
-  useEffect(() => {
-    return () => {
-      atmosMat?.dispose();
-    };
-  }, [atmosMat]);
+  const texture = useMemo(() => (isDark ? getOrBuildStarTexture() : null), [isDark]);
+  const atmosMat = useMemo(() => (isDark ? getOrBuildAtmosMat() : null), [isDark]);
 
   if (!isDark || !texture) return null;
 
