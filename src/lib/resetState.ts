@@ -1,0 +1,147 @@
+import { usePlotStore } from "@/stores/PlotStore";
+import { useGlobalStore } from "@/stores/GlobalStore";
+import { useAnalysisStore } from "@/stores/AnalysisStore";
+import { useColormapStore } from "@/stores/ColormapStore";
+import { invalidate } from "@react-three/fiber";
+import { createDataTexture } from "@/gpu/textures";
+import { reproject, resetProjection } from "@/gpu/textures/ProjectionTexture";
+import { DEFAULT_CENTRAL_LON, DEFAULT_NATIVE_CRS } from "@/data/geo/projectionPresets";
+import { getAxisIndices } from "@/hooks/useAxisIndices";
+
+/**
+ * Fully restores the current plot to its clean initial viewing state:
+ * - Resets camera orientation/zoom (via `resetCamera` toggle) and `centralLon` (-150° / 150°W)
+ * - Closes cross-section panel and resets active axis
+ * - Hides and recenters all 3D orthogonal slice planes (X/Y/Z)
+ * - Clears A→B transect selection mode, endpoints, timeseries pick mode, and all picked time-series lines/curves
+ * - Restores volume clip bounds, opacity/transfer defaults, and visibility
+ * - Resets colorbar stretch, displacement, flat rotation, and pauses animation
+ * - Closes open metadata/diff modals
+ * - Exits dual-file diff overlay (restoring original data texture & scales)
+ * - Resets map reprojection back to native lon/lat if a custom CRS is active
+ */
+export function performFullReset(): void {
+  const plot = usePlotStore.getState();
+  const analysis = useAnalysisStore.getState();
+  const hadDestCRS = Boolean(plot.destCRS);
+  const diffMeta = plot.diffMeta;
+  const origFieldMeta = plot.origFieldMeta;
+  const hadAnalysisOverlay = Boolean(diffMeta) || Boolean(origFieldMeta) || analysis.analysisMode;
+
+  usePlotStore.setState({
+    // Cross-sections & slices
+    showCrossSection: false,
+    crossSectionAxis: "y",
+    showSliceX: false,
+    showSliceY: false,
+    showSliceZ: false,
+    sliceXPos: 0.5,
+    sliceYPos: 0.5,
+    sliceZPos: 0.5,
+    // Transect & timeseries picking
+    transectMode: false,
+    transectPoints: [],
+    selectTS: false,
+    colorIdx: 0,
+    animProg: 0,
+    // Volume clip ranges & transfer defaults
+    xRange: [-1, 1],
+    yRange: [-1, 1],
+    zRange: [-1, 1],
+    valueRange: [0, 1],
+    vShowVolume: true,
+    volumeNanVisible: false,
+    vOpacityMode: "linear",
+    vTransferRange: false,
+    vTransferScale: 1,
+    transparency: 0,
+    revTransparency: false,
+    // Colorbar stretch, deformation, flat rotation & animation
+    cScale: 1,
+    cOffset: 0,
+    displacement: 0,
+    displaceFaces: false,
+    rotateFlat: false,
+    animate: false,
+    // Modals, probe, ocean panel, isosurface & diff state
+    showMetaModal: false,
+    showDiffModal: false,
+    showOceanPanel: false,
+    probePinned: false,
+    probeInfo: null,
+    selectedBasinId: 0,
+    temporalMode: "raw",
+    temporalSigMask: null,
+    origFieldMeta: null,
+    showIsoSurface: false,
+    diffMeta: null,
+    // Default central meridian & trigger smooth camera reset
+    centralLon: DEFAULT_CENTRAL_LON,
+    resetCamera: !plot.resetCamera,
+  });
+
+  // Clear all picked 3D time-series/profile columns, surface dots, and bottom 1D curves
+  useGlobalStore.setState({
+    timeSeries: {},
+    dimCoords: {},
+  });
+
+  if (hadAnalysisOverlay) {
+    useAnalysisStore.setState({
+      analysisMode: false,
+      analysisArray: new Uint8Array(1),
+      analysisInfo: { operation: undefined, kernelOp: undefined } as any,
+    });
+    if (origFieldMeta) {
+      useGlobalStore.setState({
+        valueScales: [{ minVal: origFieldMeta.minVal, maxVal: origFieldMeta.maxVal }],
+        scalingFactors: [origFieldMeta.scaling],
+      });
+      const cm = useColormapStore.getState();
+      cm.setFlipColormap(origFieldMeta.flipColormap);
+      cm.setColormapName(origFieldMeta.colormapName);
+    } else if (diffMeta) {
+      useGlobalStore.setState({
+        valueScales: [{ minVal: diffMeta.origMin, maxVal: diffMeta.origMax }],
+        scalingFactors: [diffMeta.origScaling],
+      });
+      if (diffMeta.origColormapName) {
+        const cm = useColormapStore.getState();
+        cm.setFlipColormap(Boolean(diffMeta.origFlipColormap));
+        cm.setColormapName(diffMeta.origColormapName);
+      }
+    }
+    try {
+      createDataTexture();
+    } catch {
+      // Ignore if dataset is not currently loaded
+    }
+  }
+
+  if (hadDestCRS) {
+    try {
+      const g = useGlobalStore.getState();
+      const { xIdx } = getAxisIndices();
+      const xArr = g.dimArrays[xIdx];
+      const lonSpan = xArr?.length >= 2 ? Math.abs(Number(xArr[xArr.length - 1]) - Number(xArr[0])) : 0;
+      const isGlobalGeo = g.borderCompatible && (plot.is360Deg || lonSpan >= 350);
+      if (plot.plotType === "flat" && isGlobalGeo) {
+        usePlotStore.setState({
+          nativeCRS: DEFAULT_NATIVE_CRS,
+          destCRS: `+proj=eqc +lon_0=${DEFAULT_CENTRAL_LON} +datum=WGS84 +units=m +no_defs`,
+        });
+        reproject(540);
+      } else {
+        resetProjection();
+      }
+    } catch {
+      // Ignore if projection reset isn't applicable
+    }
+  }
+
+  try {
+    invalidate();
+  } catch {
+    // Ignore outside R3F context
+  }
+}

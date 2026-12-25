@@ -1,0 +1,49 @@
+{
+  "name": "browzarr-desktop",
+  "version": "0.9.0",
+  "description": "Browzarr Desktop — Native NetCDF4/HDF5 + WebGPU 3D Scientific Dataset Viewer",
+  "main": "main.js",
+  "author": "Local Build from EarthyScience/Browzarr",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win dir"
+  },
+  "build": {
+    "appId": "io.browzarr.desktop",
+    "productName": "Browzarr",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "assets/**/*",
+      "backend/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "../Browzarr/out",
+        "to": "out"
+      },
+      {
+        "from": "backend/nc_server.py",
+        "to": "backend/nc_server.py"
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}

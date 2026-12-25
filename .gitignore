@@ -1,0 +1,106 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# agent related
+opencode.json
+code-review/
+agents/
+CLAUDE.md
+
+# misc
+.DS_Store
+*.pem
+.vscode
+
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+
+# tercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# local env files
+public/cube
+*.zarr
+package-lock.json
+.qodo
+*.sh
+pnpm-lock.yaml
+
+# Nuxt dev/build outputs
+docs/.output
+docs/.data
+docs/.nuxt
+docs/.nitro
+docs/.cache
+docs/dist
+
+# Node dependencies
+docs/node_modules
+
+# Logs
+docs/logs
+docs/*.log
+
+# Misc
+docs/.DS_Store
+docs/.fleet
+docs/.idea
+docs/.eslintcache
+
+# Local env files
+docs/.env
+docs/.env.*
+docs/!.env.example
+
+# npm pack
+docs/*.tgz
+
+# Temp files
+docs/.tmp
+docs/.profile
+docs/*.0x
+
+
+#VSC
+docs/.history
+docs/.wrangler
+*.wasm
+
+# Local desktop runtime & build artifacts
+.local-server.json
+desktop/node_modules/
+desktop/dist/
+**/__pycache__/
+*.pyc
+# Upstream GitHub Actions workflows (excluded to avoid OAuth workflow scope & broken upstream CI)
+.github/workflows/
