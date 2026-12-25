@@ -1,0 +1,117 @@
+import { describe, expect, it } from "vitest";
+import { computeSphereFocus, lonLatToSphereDir } from "@/data/geo/projectionPresets";
+import { decodeCFTime } from "@/lib/oceanAnalytics";
+import { parseTimeUnit } from "@/lib/helpers";
+
+describe("Smart Regional Sphere Focus (computeSphereFocus)", () => {
+  const fullDist = 3.67;
+
+  it("keeps global 160E default for full-globe datasets (e.g. GLOBAL_DO)", () => {
+    const f = computeSphereFocus({
+      borderCompatible: true,
+      lonExtent: [-180, 179.5],
+      latExtent: [-77.01, 89.9],
+      defaultCentralLon: 160,
+      fullGlobeDist: fullDist,
+    });
+    expect(f.isGlobal).toBe(true);
+    expect(f.centerLon).toBe(160);
+    expect(f.centerLat).toBe(0);
+    expect(f.perspDist).toBe(fullDist);
+  });
+
+  it("focuses China Seas smoothly and zooms closer than full-globe", () => {
+    const f = computeSphereFocus({
+      borderCompatible: true,
+      lonExtent: [105, 130],
+      latExtent: [5, 42],
+      fullGlobeDist: fullDist,
+    });
+    expect(f.isGlobal).toBe(false);
+    expect(f.centerLon).toBeCloseTo(117.5, 1);
+    expect(f.centerLat).toBeCloseTo(23.5, 1);
+    expect(f.perspDist).toBeLessThan(fullDist);
+    expect(f.perspDist).toBeGreaterThanOrEqual(1.52);
+  });
+
+  it("focuses North Atlantic cleanly in Western Hemisphere", () => {
+    const f = computeSphereFocus({
+      borderCompatible: true,
+      lonExtent: [-70, -10],
+      latExtent: [20, 65],
+      fullGlobeDist: fullDist,
+    });
+    expect(f.isGlobal).toBe(false);
+    expect(f.centerLon).toBeCloseTo(-40, 1);
+    expect(f.centerLat).toBeCloseTo(42.5, 1);
+    expect(f.perspDist).toBeLessThan(fullDist);
+  });
+
+  it("handles antimeridian-crossing Tropical Pacific (150E..240E) without jumping to Africa", () => {
+    const f = computeSphereFocus({
+      borderCompatible: true,
+      lonExtent: [150, 240],
+      latExtent: [-15, 15],
+      fullGlobeDist: fullDist,
+    });
+    expect(f.isGlobal).toBe(false);
+    expect(f.centerLon).toBeCloseTo(-165, 1); // 195°E == 165°W!
+    expect(f.centerLat).toBeCloseTo(0, 1);
+  });
+
+  it("detects Arctic polar cap and clamps away from gimbal-lock pole", () => {
+    const f = computeSphereFocus({
+      borderCompatible: true,
+      lonExtent: [-180, 179],
+      latExtent: [65, 89],
+      defaultCentralLon: 160,
+      fullGlobeDist: fullDist,
+    });
+    expect(f.isGlobal).toBe(false);
+    expect(f.isPolar).toBe(true);
+    expect(f.centerLat).toBeCloseTo(77, 1);
+    expect(f.centerLat).toBeLessThanOrEqual(82);
+  });
+
+  it("falls back cleanly on non-geographic matrices", () => {
+    const f = computeSphereFocus({
+      borderCompatible: false,
+      lonExtent: [0, 49],
+      latExtent: [0, 49],
+      defaultCentralLon: 160,
+      fullGlobeDist: fullDist,
+    });
+    expect(f.isGlobal).toBe(true);
+    expect(f.centerLon).toBe(160);
+    expect(f.perspDist).toBe(fullDist);
+  });
+
+  it("produces normalized unit direction vectors from lonLatToSphereDir", () => {
+    const [x, y, z] = lonLatToSphereDir(117.5, 23.5);
+    expect(Math.hypot(x, y, z)).toBeCloseTo(1.0, 6);
+  });
+});
+
+describe("CF Time Units (months since / years since)", () => {
+  it("decodes WOA23-style 'months since 1965-01-01 00:00:00'", () => {
+    const out = decodeCFTime([0, 12, 3894], "months since 1965-01-01 00:00:00");
+    expect(out).not.toBeNull();
+    expect(out![0].label).toBe("1965-01");
+    expect(out![1].label).toBe("1966-01");
+    expect(out![2].label).toBe("2289-07");
+  });
+
+  it("decodes 'years since 2000-01-01'", () => {
+    const out = decodeCFTime([0, 24], "years since 2000-01-01");
+    expect(out).not.toBeNull();
+    expect(out![0].label).toBe("2000-01");
+    expect(out![1].label).toBe("2024-01");
+  });
+
+  it("parses month/year scales in parseTimeUnit without returning NaN", () => {
+    const [msM] = parseTimeUnit("months since 1965-01-01");
+    const [msY] = parseTimeUnit("years since 2000-01-01");
+    expect(msM).toBeGreaterThan(25 * 86400 * 1000);
+    expect(msY).toBeGreaterThan(360 * 86400 * 1000);
+  });
+});

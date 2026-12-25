@@ -88,7 +88,7 @@ const ColorAdjuster = () => {
 				</div>
 				) : (
 				<div>
-					By default, Browzarr uses <span className='font-mono'>8-bit</span> textures
+					By default, Pelagic uses <span className='font-mono'>8-bit</span> textures
 					to save memory.<br/>
 					Switching to <span className='font-mono'>16-bit</span> provides
 					greater granularity for high variability datasets.

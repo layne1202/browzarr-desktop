@@ -157,9 +157,9 @@ function StoreInitializerInner() {
 			};
 			if (bridge?.saveFileDialog) {
 				await bridge.saveFileDialog({
-					title: "保存 Browzarr 工程 (.bzproj)",
+					title: "保存 Pelagic 工程 (.bzproj)",
 					defaultPath: `${gs.variable || "workspace"}.bzproj`,
-					filters: [{ name: "Browzarr Project", extensions: ["bzproj"] }],
+					filters: [{ name: "Pelagic Project", extensions: ["bzproj"] }],
 					content: serializeWorkspaceProject(payload),
 				});
 			} else {

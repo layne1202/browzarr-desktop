@@ -323,7 +323,7 @@ function startBackend() {
         settled = true;
         rejectPromise(new Error(`Timed out starting native NetCDF backend.\n${stderrBuf}`));
       }
-    }, 20000);
+    }, 45000);
 
     proc.stdout.on("data", (chunk) => {
       stdoutBuf += chunk.toString("utf8");

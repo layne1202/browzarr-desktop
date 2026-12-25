@@ -55,6 +55,10 @@ export function parseTimeUnit(units: string | undefined): [number, number] {
       hours: 60 * 60 * 1000,
       day: 24 * 60 * 60 * 1000,
       days: 24 * 60 * 60 * 1000,
+      month: 30.4375 * 24 * 60 * 60 * 1000,
+      months: 30.4375 * 24 * 60 * 60 * 1000,
+      year: 365.2425 * 24 * 60 * 60 * 1000,
+      years: 365.2425 * 24 * 60 * 60 * 1000,
     };
     // Handle singular/plural variations (e.g., "second" vs "seconds")
     const singularUnit = normalizedUnit.endsWith('s') ? normalizedUnit.slice(0, -1) : normalizedUnit;

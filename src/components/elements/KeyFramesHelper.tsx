@@ -24,7 +24,7 @@ export const KeyFramesHelper = ({open, onOpenChange} : Props) => {
                 </DialogTitle>
             </DialogHeader>
             <p>
-                Browzarr's keyframe system works a little differently than tools like Blender — there's no right-click-to-insert-keyframe on individual properties. 
+                Pelagic's keyframe system works a little differently than tools like Blender — there's no right-click-to-insert-keyframe on individual properties. 
                 Instead, <b>Add Keyframe</b> captures the <i>entire current state</i> (camera, visuals, and any other animatable settings) as a single snapshot.
             </p>
             <h1><u>The Basics</u></h1>

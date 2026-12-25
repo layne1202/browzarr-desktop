@@ -215,3 +215,151 @@ export function lonToSphereDir(lonDeg: number): [number, number, number] {
   const rad = (-lonDeg * Math.PI) / 180;
   return [Math.cos(rad), 0, Math.sin(rad)];
 }
+
+export function lonLatToSphereDir(lonDeg: number, latDeg: number): [number, number, number] {
+  const lonRad = (-lonDeg * Math.PI) / 180;
+  const latRad = (Math.max(-88.5, Math.min(88.5, latDeg)) * Math.PI) / 180;
+  const cosLat = Math.cos(latRad);
+  return [cosLat * Math.cos(lonRad), Math.sin(latRad), cosLat * Math.sin(lonRad)];
+}
+
+export interface SphereFocusTarget {
+  isGlobal: boolean;
+  isPolar: boolean;
+  centerLon: number;
+  centerLat: number;
+  /** Great-circle half-angle (radians) enclosing the geographic footprint */
+  angularRadiusRad: number;
+  /** Recommended unit-sphere camera distance multiplier relative to full-globe distance */
+  perspDist: number;
+  /** Recommended orthographic zoom multiplier relative to full-globe zoom */
+  orthoZoomMult: number;
+  /** Starting longitude sweep angle (degrees) for reveal animation */
+  revealSweepDeg: number;
+  /** Suggested reveal animation duration (ms) */
+  revealDurationMs: number;
+}
+
+/**
+ * Automatically computes optimal 3D Sphere camera focus (center lon/lat, framing distance,
+ * and orbital reveal sweep) for ANY dataset — global, regional, antimeridian-crossing
+ * (e.g. 150°E..240°E), or polar cap (Arctic/Antarctic) — falling back cleanly to
+ * (defaultCentralLon, 0°) on full-globe or non-geographic datasets.
+ */
+export function computeSphereFocus(params: {
+  borderCompatible: boolean;
+  lonExtent: [number, number];
+  latExtent: [number, number];
+  defaultCentralLon?: number;
+  fullGlobeDist: number;
+  fovDeg?: number;
+}): SphereFocusTarget {
+  const {
+    borderCompatible,
+    lonExtent,
+    latExtent,
+    defaultCentralLon = DEFAULT_CENTRAL_LON,
+    fullGlobeDist,
+    fovDeg = 50,
+  } = params;
+
+  const fallback: SphereFocusTarget = {
+    isGlobal: true,
+    isPolar: false,
+    centerLon: normalizeLon180(defaultCentralLon),
+    centerLat: 0,
+    angularRadiusRad: Math.PI / 2,
+    perspDist: fullGlobeDist,
+    orthoZoomMult: 1,
+    revealSweepDeg: 165,
+    revealDurationMs: 2600,
+  };
+
+  if (!borderCompatible) return fallback;
+  const lo0 = Number(lonExtent[0]);
+  const lo1 = Number(lonExtent[1]);
+  const la0 = Number(latExtent[0]);
+  const la1 = Number(latExtent[1]);
+  if (![lo0, lo1, la0, la1].every(Number.isFinite)) return fallback;
+
+  const latMin = Math.max(-90, Math.min(la0, la1));
+  const latMax = Math.min(90, Math.max(la0, la1));
+  const latSpan = latMax - latMin;
+
+  // Preserve original unwrapped longitude span so antimeridian-crossing data (e.g. 150..240 -> 165°W)
+  // never averages blindly to Africa (15°E).
+  const rawLonMin = Math.min(lo0, lo1);
+  const rawLonMax = Math.max(lo0, lo1);
+  let lonSpan = rawLonMax - rawLonMin;
+  let centerLonRaw = (rawLonMin + rawLonMax) * 0.5;
+  if (lonSpan > 360) {
+    lonSpan = 360;
+    centerLonRaw = defaultCentralLon;
+  }
+
+  // Full global dataset: honor preferred central meridian (160°E) and full-globe reveal
+  if (lonSpan >= 330 && latSpan >= 140) {
+    return fallback;
+  }
+
+  // Polar cap (full longitude ring but narrow high-latitude band, e.g. Arctic 65..89°N)
+  const isFullRing = lonSpan >= 330;
+  const rawCenterLat = (latMin + latMax) * 0.5;
+  const isPolar = Math.abs(rawCenterLat) >= 62 && (isFullRing || latMax >= 80 || latMin <= -80);
+
+  const centerLon = isFullRing
+    ? normalizeLon180(defaultCentralLon)
+    : normalizeLon180(centerLonRaw);
+  // Clamp slightly off exact ±90° pole to prevent OrbitControls (up = +Y) gimbal lock
+  const centerLat = Math.max(-82, Math.min(82, rawCenterLat));
+
+  const cDir = lonLatToSphereDir(centerLon, centerLat);
+  let maxAngle = 0;
+  const sampleLons = isFullRing
+    ? [centerLon, normalizeLon180(centerLon + 90), normalizeLon180(centerLon - 90), normalizeLon180(centerLon + 180)]
+    : [rawLonMin, centerLonRaw, rawLonMax];
+  const sampleLats = [latMin, rawCenterLat, latMax];
+  for (const slon of sampleLons) {
+    for (const slat of sampleLats) {
+      const pDir = lonLatToSphereDir(slon, slat);
+      const dot = Math.max(-1, Math.min(1, cDir[0] * pDir[0] + cDir[1] * pDir[1] + cDir[2] * pDir[2]));
+      const ang = Math.acos(dot);
+      if (ang > maxAngle) maxAngle = ang;
+    }
+  }
+
+  // Large basin / hemispheric dataset: keep comfortable globe framing with gentle center shift
+  if (maxAngle >= 1.25) {
+    return {
+      isGlobal: false,
+      isPolar,
+      centerLon,
+      centerLat,
+      angularRadiusRad: maxAngle,
+      perspDist: fullGlobeDist,
+      orthoZoomMult: 1,
+      revealSweepDeg: 135,
+      revealDurationMs: 2400,
+    };
+  }
+
+  // Regional dataset: compute unit-sphere camera distance so the patch + context globe
+  // fills ~62% of viewport height without ever clipping inside R=1 (OrbitControls minDistance=1.3).
+  const tanHalfFov = Math.tan((fovDeg * 0.5 * Math.PI) / 180);
+  const sinTheta = Math.sin(Math.max(0.08, maxAngle));
+  const rawDist = 1.0 + sinTheta / (0.60 * tanHalfFov);
+  const perspDist = Math.max(1.52, Math.min(fullGlobeDist, rawDist));
+  const orthoZoomMult = Math.max(1.0, Math.min(2.6, 0.86 / Math.max(0.28, sinTheta)));
+
+  return {
+    isGlobal: false,
+    isPolar,
+    centerLon,
+    centerLat,
+    angularRadiusRad: maxAngle,
+    perspDist,
+    orthoZoomMult,
+    revealSweepDeg: isPolar ? 70 : 88,
+    revealDurationMs: 2200,
+  };
+}

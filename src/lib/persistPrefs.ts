@@ -9,7 +9,7 @@ const PREFS_KEY = "browzarr-viz-prefs-v2";
 type PersistedPrefs = {
   centralLonVer?: number;
   seamSmoothVer?: number;
-  bordersDefaultOffVer?: number;
+  bordersDefaultOnVer?: number;
   plot?: {
     plotType?: string;
     useOrtho?: boolean;
@@ -71,7 +71,7 @@ function writePrefs() {
   const payload: PersistedPrefs = {
     centralLonVer: 3,
     seamSmoothVer: 2,
-    bordersDefaultOffVer: 1,
+    bordersDefaultOnVer: 1,
     plot: {
       plotType: p.plotType,
       useOrtho: p.useOrtho,
@@ -146,10 +146,10 @@ export function initPersistedPrefs() {
           ...(typeof saved.plot.nanTransparency === "number" ? { nanTransparency: saved.plot.nanTransparency } : {}),
           ...(typeof saved.plot.showBorders === "boolean"
             ? {
-                // One-time migration: default borders OFF for clean scientific ocean framing
-                showBorders: saved.bordersDefaultOffVer !== 1 ? false : saved.plot.showBorders,
+                // One-time migration: default borders ON for clear geographic orientation
+                showBorders: saved.bordersDefaultOnVer !== 1 ? true : saved.plot.showBorders,
               }
-            : { showBorders: false }),
+            : { showBorders: true }),
           ...(typeof saved.plot.borderColor === "string" ? { borderColor: saved.plot.borderColor } : {}),
           ...(typeof saved.plot.borderWidth === "number" ? { borderWidth: saved.plot.borderWidth } : {}),
           ...(typeof saved.plot.useBorderTexture === "boolean" ? { useBorderTexture: saved.plot.useBorderTexture } : {}),

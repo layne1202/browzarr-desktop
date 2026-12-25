@@ -5,6 +5,7 @@ import { useGlobalStore } from "@/stores/GlobalStore";
 import { usePlotStore } from "@/stores/PlotStore";
 import { useImageExportStore } from "@/stores/ImageExportStore";
 import { useColormapStore } from "@/stores/ColormapStore";
+import { useZarrStore } from "@/stores/ZarrStore";
 import { useThree } from "@react-three/fiber";
 import { useCSSVariable } from "@/components/ui";
 import * as THREE from "three";
@@ -92,6 +93,18 @@ function resolveSmartHeaderText() {
       const cf = isTime ? decodeCFTime([zv], zUnit)?.[0]?.label : undefined;
       if (cf) parts.push(cf);
       else parts.push(`${g.dimNames[zIdx] ?? "Level"} ${Number.isInteger(zv) ? zv : Number(zv).toFixed(1)}${zUnit ? ` ${beautifyScientificText(zUnit)}` : ""}`);
+    }
+    // Also include active collapsed multi-file time step label (e.g. EN4_PSAL 1900-06)
+    const { ndSlices } = useZarrStore.getState();
+    const tIdxGlobal = g.dimNames.findIndex((n, i) => (n ?? "").toLowerCase().startsWith("time") || (g.dimUnits[i] ?? "").toLowerCase().includes("since"));
+    if (p.multiFileInfo && p.multiFileInfo.fileCount > 1 && tIdxGlobal >= 0 && tIdxGlobal !== zIdx) {
+      const tArr = g.dimArrays[tIdxGlobal];
+      const tUnit = g.dimUnits[tIdxGlobal] ?? "";
+      const sl = ndSlices?.[tIdxGlobal];
+      const ti = Array.isArray(sl) ? (sl[0] ?? 0) : typeof sl === "number" ? sl : 0;
+      const tv = tArr?.[ti];
+      const tLbl = tv !== undefined ? decodeCFTime([tv], tUnit)?.[0]?.label : undefined;
+      if (tLbl) parts.push(tLbl);
     }
     // Active basin label
     if (p.selectedBasinId !== 0) {
@@ -204,7 +217,7 @@ function drawAnimTextOverlay(
     ctx.font = `${Math.round(14 * scale)}px "Segoe UI", sans-serif`;
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
-    ctx.fillText("Browzarr", Math.round(14 * scale), height - Math.round(10 * scale));
+    ctx.fillText("Pelagic", Math.round(14 * scale), height - Math.round(10 * scale));
   }
   if (!ex.includeColorbar) return;
 
@@ -728,7 +741,7 @@ const ExportCanvas = ({ show }: { show: boolean }) => {
         const videoData = await ffmpeg.readFile("output.mp4");
         const videoUrl = URL.createObjectURL(new Blob([videoData as any], { type: "video/mp4" }));
         const link = document.createElement("a");
-        link.download = "browzarr-animation.mp4";
+        link.download = "pelagic-animation.mp4";
         link.href = videoUrl;
         link.click();
         setTimeout(() => URL.revokeObjectURL(videoUrl), 1000);

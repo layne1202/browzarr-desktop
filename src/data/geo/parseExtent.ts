@@ -64,20 +64,37 @@ export const parseExtent = async () => {
 			if (validCRS) break;
 		}
 	}
-	const xMin = xArray[0];
-	const xMax = xArray[xArray.length-1];
-	const yStart = yArray[0];
-	const yEnd = yArray[yArray.length-1];
-	const xRes = xArray[1]-xArray[0];
-	const yRes = Math.abs(yArray[1] - yArray[0]);
+	const xMin = Number(xArray[0]);
+	const xMax = Number(xArray[xArray.length - 1]);
+	const yStart = Number(yArray[0]);
+	const yEnd = Number(yArray[yArray.length - 1]);
+	// Guard degenerate length-1 axes so resolution never becomes NaN in Sphere/Flat UV shaders
+	const xRes = xArray.length >= 2 ? Math.abs(Number(xArray[1]) - xMin) || 1 : 1;
+	const yRes = yArray.length >= 2 ? Math.abs(Number(yArray[1]) - yStart) || 1 : 1;
 
-	let is360Deg = xMax > 180 && xMax <= 360;
+	const { dimNames, dimUnits } = useGlobalStore.getState();
+	const xIdx = Math.max(0, dimNames.length - 1);
+	const yIdx = Math.max(0, dimNames.length - 2);
+	const xName = (dimNames[xIdx] ?? '').toLowerCase();
+	const yName = (dimNames[yIdx] ?? '').toLowerCase();
+	const xUnit = (dimUnits[xIdx] ?? '').toLowerCase();
+	const yUnit = (dimUnits[yIdx] ?? '').toLowerCase();
+	const looksLon = /^(lon|longitude|long|nav_lon|xlon)$/.test(xName) || /degrees?[_ ]*(e|east)/.test(xUnit);
+	const looksLat = /^(lat|latitude|nav_lat|ylat)$/.test(yName) || /degrees?[_ ]*(n|north)/.test(yUnit);
+	const lonLo = Math.min(xMin, xMax);
+	const lonHi = Math.max(xMin, xMax);
+	const yMin = Math.min(yStart, yEnd);
 	const yMax = Math.max(yStart, yEnd);
-	const borderCompatible = (xMax <= 360 && yMax <= 90) || Boolean(validCRS);
+	const inGeoBounds = lonLo >= -185 && lonHi <= 365 && yMin >= -90.5 && yMax <= 90.5;
+
+	const is360Deg = (looksLon || Boolean(validCRS)) && lonHi > 180 && lonHi <= 365;
+	// Require actual geographic evidence (axis name/unit or CRS) in addition to numeric bounds
+	// so abstract small matrices like (50, 50) never get painted with world coastlines.
+	const borderCompatible = Boolean(validCRS) || (inGeoBounds && looksLon && looksLat);
 	let yExtent, xExtent;
 	if (borderCompatible){
 		yExtent = flipY ? [yEnd, yStart] : [yStart, yEnd];
-		xExtent = [xMin, xMax]
+		xExtent = [lonLo, lonHi]
 	} else {
 		yExtent = [-90, 90]
 		xExtent = [-180, 180]

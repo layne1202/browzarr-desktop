@@ -38,7 +38,7 @@ import * as u from '@/gpu/tsl/utils/uniforms'
 import { useT } from '@/lib/i18n';
 import { getSeriesAxisCapability } from '@/lib/axisOrientation';
 
-import { DEFAULT_NATIVE_CRS, lonToSphereDir } from '@/data/geo/projectionPresets';
+import { DEFAULT_NATIVE_CRS, computeSphereFocus, lonLatToSphereDir } from '@/data/geo/projectionPresets';
 
 const SliceDragBadge = () => {
   const lbl = usePlotStore(s => s.sliceDragLabel);
@@ -146,12 +146,22 @@ function computeSphereOrthoZoom(viewportH: number): number {
 }
 
 const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
-  const {resetCamera, useOrtho, displaceFaces, cameraPosition, overRideCamera, plotType, centralLon, cameraPreset} = usePlotStore(useShallow(s => ({
+  const {resetCamera, useOrtho, displaceFaces, cameraPosition, overRideCamera, plotType, centralLon, cameraPreset, lonExtent, latExtent} = usePlotStore(useShallow(s => ({
     resetCamera: s.resetCamera, useOrtho: s.useOrtho, displaceFaces: s.displaceFaces,
     cameraPosition: s.cameraPosition, overRideCamera: s.overRideCamera, plotType: s.plotType,
-    centralLon: s.centralLon, cameraPreset: s.cameraPreset
+    centralLon: s.centralLon, cameraPreset: s.cameraPreset, lonExtent: s.lonExtent, latExtent: s.latExtent
   })))
-  const { shape, plotOn } = useGlobalStore(useShallow(s => ({ shape: s.shape, plotOn: s.plotOn })))
+  const { shape, plotOn, borderCompatible } = useGlobalStore(useShallow(s => ({
+    shape: s.shape, plotOn: s.plotOn, borderCompatible: s.borderCompatible
+  })))
+  const getSphereFocus = () =>
+    computeSphereFocus({
+      borderCompatible,
+      lonExtent,
+      latExtent,
+      defaultCentralLon: centralLon,
+      fullGlobeDist: computeSphereDistance(size.height),
+    });
   const setCameraRef = useImageExportStore(s => s.setCameraRef)
   const orbitRef = useRef<OrbitControlsImpl | null>(null)
   const hasMounted = useRef(false);
@@ -174,14 +184,17 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     const aspect = size.width / Math.max(size.height, 1);
     const mapH = shape.x > 0 ? 2 * (shape.y / shape.x) : 1;
     if (plotType === 'flat' || isFlat) return computeFlatOrthoZoom(aspect, 2, mapH);
-    if (plotType === 'sphere') return computeSphereOrthoZoom(size.height);
+    if (plotType === 'sphere') {
+      const f = getSphereFocus();
+      return computeSphereOrthoZoom(size.height) * f.orthoZoomMult;
+    }
     const radius = Math.hypot(shape.x || 2, shape.y || 1, shape.z || 2);
     return Math.max(6, Math.min(16, (FLAT_FRUSTUM_SIZE * 0.62) / Math.max(radius, 2)));
   };
   const getTargetPerspDistance = () => {
     const aspect = size.width / Math.max(size.height, 1);
     const mapH = shape.x > 0 ? 2 * (shape.y / shape.x) : 1;
-    if (plotType === 'sphere') return computeSphereDistance(size.height);
+    if (plotType === 'sphere') return getSphereFocus().perspDist;
     if (plotType === 'flat' || isFlat) return computeFlatPerspDistance(aspect, 2, mapH);
     return computeVolumeDistance();
   };
@@ -297,29 +310,41 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     return () => { controls.removeEventListener('start', onStart); };
   }, []);
 
-  // Sphere globe arrival: majestic 2.6s real painted ~165° orbital glide with soft high-lat settle
-  const startSphereRevealAnim = (targetLon: number, duration = 2600) => {
+  // Sphere globe arrival:
+  // - Global data: majestic 2.6s ~165° orbital glide settling at (centralLon, 0°)
+  // - Regional / Polar / Antimeridian data: graceful 2.2s ~88° sweep zooming smoothly onto true data center
+  const startSphereRevealAnim = (fallbackLon: number) => {
     const controls = orbitRef.current;
     const cam = cameraRef.current ?? controls?.object;
     if (!controls || !cam) return;
-    const startLon = targetLon - 165;
-    const initEndDist = useOrtho ? 10 : getTargetPerspDistance();
-    const startDist = useOrtho ? 10 : initEndDist * 1.45;
-    const initEndZoom = getTargetOrthoZoom();
-    const startZoom = initEndZoom / 1.38;
+    const focus = computeSphereFocus({
+      borderCompatible,
+      lonExtent,
+      latExtent,
+      defaultCentralLon: fallbackLon,
+      fullGlobeDist: computeSphereDistance(size.height),
+    });
+    const fullDist = computeSphereDistance(size.height);
+    const startLon = focus.centerLon - focus.revealSweepDeg;
+    const startLat = focus.isGlobal
+      ? 21
+      : Math.max(-68, Math.min(68, focus.centerLat + (focus.centerLat >= 0 ? -12 : 12)));
+    const endLat = focus.centerLat;
+    const startDist = useOrtho ? 10 : Math.max(fullDist * 1.18, focus.perspDist * 1.48);
+    const initEndZoom = computeSphereOrthoZoom(size.height) * focus.orthoZoomMult;
+    const startZoom = initEndZoom / (focus.isGlobal ? 1.38 : 1.55);
     const startUp = new THREE.Vector3(0, 1, 0);
     const endUp = new THREE.Vector3(0, 1, 0);
 
-    runCameraTimeline(duration, (rawT) => {
+    runCameraTimeline(focus.revealDurationMs, (rawT) => {
       const t = easeCinema(rawT);
       const tZoom = easeSilkOut(rawT);
-      const endDistNow = useOrtho ? 10 : getTargetPerspDistance();
-      const endZoomNow = getTargetOrthoZoom();
-      const lon = THREE.MathUtils.lerp(startLon, targetLon, t);
-      const [dx, , dz] = lonToSphereDir(lon);
-      // Graceful latitude arc: opens slightly elevated (~20°) and kisses the equator on arrival
-      const tiltY = THREE.MathUtils.lerp(0.36, 0.0, t);
-      const dir = new THREE.Vector3(dx, tiltY, dz).normalize();
+      const endDistNow = useOrtho ? 10 : focus.perspDist;
+      const endZoomNow = computeSphereOrthoZoom(size.height) * focus.orthoZoomMult;
+      const lon = THREE.MathUtils.lerp(startLon, focus.centerLon, t);
+      const lat = THREE.MathUtils.lerp(startLat, endLat, t);
+      const [dx, dy, dz] = lonLatToSphereDir(lon, lat);
+      const dir = new THREE.Vector3(dx, dy, dz).normalize();
       const dist = THREE.MathUtils.lerp(startDist, endDistNow, tZoom);
       cam.position.copy(dir.multiplyScalar(dist));
       cam.up.lerpVectors(startUp, endUp, t).normalize();
@@ -408,7 +433,7 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     if (plotType === 'flat' || isFlat) {
       startFlatRevealAnim(1400);
     } else if (plotType === 'sphere') {
-      startSphereRevealAnim(centralLon, 2600);
+      startSphereRevealAnim(centralLon);
     } else {
       startVolumeRevealAnim(1900);
     }
@@ -529,11 +554,12 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       }
     } else if (plotType === 'sphere') {
       if (shouldReveal) {
-        startSphereRevealAnim(centralLon, 2600);
+        startSphereRevealAnim(centralLon);
         return;
       }
       if (animCancelRef.current !== null) return;
-      const [sx, sy, sz] = lonToSphereDir(centralLon);
+      const focus = getSphereFocus();
+      const [sx, sy, sz] = lonLatToSphereDir(focus.centerLon, focus.centerLat);
       const dir = new THREE.Vector3(sx, sy, sz);
       if (useOrtho) {
         const oCam = cam as THREE.OrthographicCamera;
@@ -543,7 +569,7 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
         oCam.updateProjectionMatrix();
       } else {
         const pCam = cam as THREE.PerspectiveCamera;
-        pCam.position.copy(dir.multiplyScalar(getTargetPerspDistance()));
+        pCam.position.copy(dir.multiplyScalar(focus.perspDist));
         pCam.lookAt(0, 0, 0);
         pCam.updateProjectionMatrix();
       }
@@ -574,7 +600,7 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       controls.update();
     }
     invalidate();
-  }, [plotOn, plotType, shape.x, shape.y, shape.z, useOrtho, isFlat, centralLon]);
+  }, [plotOn, plotType, shape.x, shape.y, shape.z, useOrtho, isFlat, centralLon, lonExtent[0], lonExtent[1], latExtent[0], latExtent[1], borderCompatible]);
 
   // ---- Move camera to position ---- //
   const hasMountedCamPos = useRef(false);

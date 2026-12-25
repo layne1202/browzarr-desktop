@@ -245,8 +245,11 @@ def _detect_grid_warnings(ds: nc.Dataset, var: nc.Variable, dim_names: list[str]
             if tok in ds.variables and len(ds.variables[tok].dimensions) >= 2:
                 grid_type = "curvilinear"
                 break
-    if "node" in [d.lower() for d in dim_names] or "nele" in [d.lower() for d in dim_names]:
+    low_dims = [d.lower() for d in dim_names]
+    if "node" in low_dims or "nele" in low_dims:
         grid_type = "unstructured"
+    elif "n_prof" in low_dims and ("n_levels" in low_dims or "n_level" in low_dims):
+        grid_type = "profile_table"
 
     if any(d.lower() in ("s_rho", "s_w", "sigma", "lev_sigma", "hybrid_sigma") for d in dim_names):
         vertical_type = "sigma"
@@ -257,6 +260,8 @@ def _detect_grid_warnings(ds: nc.Dataset, var: nc.Variable, dim_names: list[str]
         warnings.append("Curvilinear/2D lon-lat grid detected (e.g. NEMO/ORCA/ROMS). Index-space preview may look warped; regrid to regular lon/lat for accurate maps.")
     elif grid_type == "unstructured":
         warnings.append("Unstructured triangular mesh detected (e.g. FVCOM). Direct raster display is unsupported; interpolate to a regular grid first.")
+    elif grid_type == "profile_table":
+        warnings.append("Non-gridded profile/CTD table (N_PROF x N_LEVELS) detected (e.g. GTSPP/Argo/OSD). Values are indexed by station/level rather than regular lon/lat map coordinates.")
     if vertical_type == "sigma":
         warnings.append("Terrain-following sigma vertical coordinate detected. Depth labels reflect sigma levels rather than geometric meters.")
     return grid_type, vertical_type, warnings
@@ -278,8 +283,8 @@ def collect_dataset_summary(ds: nc.Dataset) -> tuple[dict[str, Any], dict[str, A
             except Exception:
                 continue
             full_meta.append(info)
-            # Match netcdf4-wasm: exclude pure coordinate variables whose name matches a dimension
-            if vname not in local_dims:
+            # Match netcdf4-wasm: exclude pure coordinate variables & 0D scalar metadata (e.g. crs, profile counts)
+            if vname not in local_dims and len(info.get("shape", [])) >= 1:
                 variables[vpath] = {"id": var_index, "name": vpath}
             var_index += 1
         for gname, sub in grp.groups.items():

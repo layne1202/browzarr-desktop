@@ -8,13 +8,13 @@ export interface DecodedDate {
   yearFrac: number;
 }
 
-const TIME_UNITS_RE = /^\s*(days?|hours?|minutes?|seconds?)\s+since\s+(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{1,2})(?::(\d{1,2}(?:\.\d+)?))?)?/i;
+const TIME_UNITS_RE = /^\s*(years?|months?|days?|hours?|minutes?|seconds?)\s+since\s+(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{1,2})(?::(\d{1,2}(?:\.\d+)?))?)?/i;
 
 function isLeapYear(y: number): boolean {
   return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 }
 
-/** Fast CF-calendar aware time decoder (standard / proleptic_gregorian / noleap / 360_day). */
+/** Fast CF-calendar aware time decoder (standard / proleptic_gregorian / noleap / 360_day, incl. months/years since). */
 export function decodeCFTime(
   values: ArrayLike<number>,
   units?: string,
@@ -30,6 +30,24 @@ export function decodeCFTime(
   const baseH = Number(m[5] ?? 0);
   const baseMin = Number(m[6] ?? 0);
   const baseS = Number(m[7] ?? 0);
+
+  // Calendar-exact "months since YYYY-MM-DD" (e.g. WOA23 climatology) & "years since YYYY-MM-DD"
+  if (unitStr.startsWith('month') || unitStr.startsWith('year')) {
+    const mult = unitStr.startsWith('year') ? 12 : 1;
+    const baseTotalMonths = baseY * 12 + (baseM - 1);
+    const outMY: DecodedDate[] = [];
+    for (let i = 0; i < values.length; i++) {
+      const v = Number(values[i]);
+      if (!Number.isFinite(v)) continue;
+      const total = baseTotalMonths + Math.floor(v * mult);
+      const y = Math.floor(total / 12);
+      const mo = ((total % 12) + 12) % 12 + 1;
+      const d = Math.max(1, Math.min(28, baseD));
+      outMY.push({ year: y, month: mo, day: d, label: `${y}-${String(mo).padStart(2, '0')}`, yearFrac: y + (mo - 0.5) / 12 });
+    }
+    return outMY.length ? outMY : null;
+  }
+
   const secPerUnit = unitStr.startsWith('day')
     ? 86400
     : unitStr.startsWith('hour')

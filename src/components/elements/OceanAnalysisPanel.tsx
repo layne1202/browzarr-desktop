@@ -240,8 +240,6 @@ export const OceanAnalysisPanel = () => {
     return computeQCStats(activeData, 48);
   }, [showOceanPanel, oceanPanelTab, activeData]);
 
-  if (!showOceanPanel) return null;
-
   const saveOrigMetaOnce = () => {
     const p = usePlotStore.getState();
     if (p.origFieldMeta) return;
@@ -804,6 +802,9 @@ export const OceanAnalysisPanel = () => {
       </svg>
     );
   };
+
+  // Early return strictly AFTER all React hooks (prevents Error #310 crash when opening panel)
+  if (!showOceanPanel) return null;
 
   return (
     <div
