@@ -25,13 +25,23 @@ interface OpenResponse {
   error?: string;
 }
 
+const PURE_COORD_NAMES = new Set([
+  'palette', 'crs', 'spatial_ref', 'climatology_bounds',
+  'latitude', 'longitude', 'lat', 'lon', 'xlon', 'ylat',
+  'lat_rho', 'lon_rho', 'nav_lat', 'nav_lon', 'xlat_m', 'xlong_m', 'xlat', 'xlong',
+  'bounds_time', 'time_bnds', 'lat_bnds', 'lon_bnds',
+]);
+
 function isPlottableVarInfo(name: string, metaMap: Map<string, any>): boolean {
   const low = name.toLowerCase();
-  if (low.endsWith('_bnds') || low.endsWith('_bounds') || low === 'climatology_bounds' || low === 'palette' || low === 'crs' || low === 'spatial_ref') {
+  if (low.endsWith('_bnds') || low.endsWith('_bounds') || PURE_COORD_NAMES.has(low)) {
     return false;
   }
   const m = metaMap.get(name);
   if (m && Array.isArray(m.shape) && m.shape.length < 2) return false;
+  // Filter profile QC / error / dPRES flags out of primary picker so DOXY_ADJUSTED/TEMP_ADJUSTED shine cleanly
+  if (m?.gridType === 'profile_table' && /_(qc|error|dpres|flag)$/i.test(low)) return false;
+  if (m?.gridType === 'profile_table' && /^(pres|pres_adjusted|deph|deph_corrected|depth|depth_adjusted|pressure)$/i.test(low)) return false;
   return true;
 }
 
@@ -229,10 +239,30 @@ export class NativeNetCDFClient {
     const meta = JSON.parse(metaRaw);
     const buf = await res.arrayBuffer();
     const sigBytes = Number(meta.sigBytes ?? 0);
+    if (!Number.isFinite(sigBytes) || sigBytes < 0 || sigBytes > buf.byteLength) {
+      throw new Error('Malformed temporal_field response payload');
+    }
     const dataLen = buf.byteLength - sigBytes;
     const data = new Float32Array(buf, 0, Math.floor(dataLen / 4));
     const sigMask = sigBytes > 0 ? new Uint8Array(buf, dataLen, sigBytes) : null;
     return { data, sigMask, meta };
+  }
+
+  async queryProfileTable(params: {
+    action: 'summary' | 'profile' | 'section';
+    variable?: string;
+    profIdx?: number;
+    sortBy?: 'index' | 'lat' | 'lon';
+  }) {
+    if (this.closed) throw new Error('Dataset session is already closed');
+    const res = await fetch('/api/nc/profile_table', {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ sessionId: this.sessionId, ...params }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) throw new Error(json.error || `profile_table failed (${res.status})`);
+    return json;
   }
 
   private async fetchBinary(variable: string, starts: number[] | null, counts: number[] | null): Promise<Float32Array | Float64Array> {
@@ -272,11 +302,92 @@ export function isNativeBackendAvailable(): boolean {
   return Boolean(getDesktopBridge()?.apiToken);
 }
 
+let _openGeneration = 0;
+
+function resetDatasetScopedStores(data: OpenResponse, client: NativeNetCDFClient, activeFilePaths: string[], multiFileInfo: any) {
+  useZarrStore.getState().ncModule?.close();
+  // Clear any stale file-scoped overlays (basin mask, temporal mode, slices, diff, probe, isosurface)
+  useAnalysisStore.setState({
+    analysisMode: false,
+    analysisArray: new Uint8Array(1),
+    analysisDim: null,
+    analysisInfo: undefined,
+  });
+  usePlotStore.setState({
+    selectedBasinId: 0,
+    temporalMode: 'raw',
+    temporalSigMask: null,
+    origFieldMeta: null,
+    diffMeta: null,
+    probePinned: false,
+    probeInfo: null,
+    showCrossSection: false,
+    showSliceX: false,
+    showSliceY: false,
+    showSliceZ: false,
+    transectMode: false,
+    transectPoints: [],
+    showIsoSurface: false,
+    cScale: 1,
+    cOffset: 0,
+    unitConversion: IDENTITY_CONVERSION,
+    hoverCoord: null,
+    sliceDragLabel: null,
+    showVectorOverlay: false,
+    showArrayGrid: false,
+    showSplitCompare: false,
+    showPythonExportModal: false,
+    profileViewer: { varName: null, active: false },
+    sparseInfo: null,
+    sparseViewMode: 'slice',
+    sparseBoost: false,
+    exportBbox: null,
+    xSlice: [0, null],
+    ySlice: [0, null],
+    zSlice: [0, null],
+    activeFilePaths,
+    multiFileInfo,
+  });
+  const metaMap = new Map(data.fullMetadata.map((m: any) => [m.name, m]));
+  const storeTag = `local:${data.sessionId}:${data.fileName}`;
+  useGlobalStore.setState({
+    variables: Object.keys(data.variables).filter((k) => isPlottableVarInfo(k, metaMap)),
+    zMeta: data.fullMetadata,
+    detectedTime: multiFileInfo ? null : (data.detectedTime ?? null),
+    initStore: storeTag,
+    variable: undefined,
+    variable2: undefined,
+    bivariate: false,
+    idx4D: null,
+    plotOn: false,
+    titleDescription: {
+      title: multiFileInfo
+        ? `${data.fileName}`
+        : ((typeof data.globalAttributes?.title === 'string' && data.globalAttributes.title) || data.fileName),
+      description: multiFileInfo
+        ? `Virtually merged ${multiFileInfo.fileCount} files along ${multiFileInfo.timeDim ?? 'time'}`
+        : ((typeof data.globalAttributes?.history === 'string' && data.globalAttributes.history) || ''),
+    },
+    openVariables: true,
+  });
+  useZarrStore.setState({
+    useNC: true,
+    useGT: false,
+    ncModule: client,
+    axisMapping: { x: -1, y: -1, z: -1 },
+    ndSlices: [],
+    xSlice: [0, null],
+    ySlice: [0, null],
+    zSlice: [0, null],
+  });
+}
+
 export async function loadNativeNetCDF(filePath: string, explicitToken?: string): Promise<boolean> {
   const { setStatus } = useGlobalStore.getState();
   const token = getToken(explicitToken);
   if (!token) throw new Error('Pelagic native backend token is missing');
 
+  const gen = ++_openGeneration;
   const fileName = filePath.split(/[\\/]/).pop() || 'dataset.nc';
   setStatus('Loading...');
   try {
@@ -294,63 +405,28 @@ export async function loadNativeNetCDF(filePath: string, explicitToken?: string)
     }
 
     const client = new NativeNetCDFClient(data, token);
-    useZarrStore.getState().ncModule?.close();
-    // Clear any stale file-scoped overlays (basin mask, temporal mode, slices, diff, probe, isosurface)
-    useAnalysisStore.setState({
-      analysisMode: false,
-      analysisArray: new Uint8Array(1),
-      analysisInfo: undefined,
-    });
-    usePlotStore.setState({
-      selectedBasinId: 0,
-      temporalMode: 'raw',
-      temporalSigMask: null,
-      origFieldMeta: null,
-      diffMeta: null,
-      probePinned: false,
-      probeInfo: null,
-      showCrossSection: false,
-      showSliceX: false,
-      showSliceY: false,
-      showSliceZ: false,
-      transectMode: false,
-      transectPoints: [],
-      showIsoSurface: false,
-      cScale: 1,
-      cOffset: 0,
-      unitConversion: IDENTITY_CONVERSION,
-      hoverCoord: null,
-      sliceDragLabel: null,
-      showVectorOverlay: false,
-      showArrayGrid: false,
-      showSplitCompare: false,
-      showPythonExportModal: false,
-      exportBbox: null,
-      activeFilePaths: data.paths && data.paths.length > 0 ? data.paths : [filePath],
-      multiFileInfo: null,
-    });
-    const metaMap = new Map(data.fullMetadata.map((m: any) => [m.name, m]));
-    useGlobalStore.setState({
-      variables: Object.keys(data.variables).filter((k) => isPlottableVarInfo(k, metaMap)),
-      zMeta: data.fullMetadata,
-      detectedTime: data.detectedTime ?? null,
-      initStore: `local:${data.fileName}`,
-      titleDescription: {
-        title: (typeof data.globalAttributes?.title === 'string' && data.globalAttributes.title) || data.fileName,
-        description: (typeof data.globalAttributes?.history === 'string' && data.globalAttributes.history) || '',
-      },
-      openVariables: true,
-    });
-    useZarrStore.setState({ useNC: true, useGT: false, ncModule: client });
+    if (gen !== _openGeneration) {
+      client.close();
+      return false;
+    }
+    resetDatasetScopedStores(
+      data,
+      client,
+      data.paths && data.paths.length > 0 ? data.paths : [filePath],
+      null
+    );
     getDesktopBridge()?.setTitle?.(`${data.fileName} — Pelagic`);
     return true;
   } catch (error) {
+    if (gen !== _openGeneration) return false;
     console.error(`Failed to open native NetCDF file "${fileName}":`, error);
     setStatus(`Failed: ${error instanceof Error ? error.message : String(error)}`);
     return false;
   } finally {
-    const currentStatus = useGlobalStore.getState().status;
-    if (currentStatus === 'Loading...') setStatus(null);
+    if (gen === _openGeneration) {
+      const currentStatus = useGlobalStore.getState().status;
+      if (currentStatus === 'Loading...') setStatus(null);
+    }
   }
 }
 
@@ -361,6 +437,7 @@ export async function loadMultiNativeNetCDF(filePaths: string[], explicitToken?:
   const token = getToken(explicitToken);
   if (!token) throw new Error('Pelagic native backend token is missing');
 
+  const gen = ++_openGeneration;
   setStatus(`Opening ${filePaths.length} NetCDF files...`);
   try {
     const res = await fetch('/api/nc/open_multi', {
@@ -376,39 +453,15 @@ export async function loadMultiNativeNetCDF(filePaths: string[], explicitToken?:
       throw new Error(data.error || `Failed to open multi-file dataset (HTTP ${res.status})`);
     }
     const client = new NativeNetCDFClient(data, token);
-    useZarrStore.getState().ncModule?.close();
-    useAnalysisStore.setState({
-      analysisMode: false,
-      analysisArray: new Uint8Array(1),
-      analysisInfo: undefined,
-    });
-    usePlotStore.setState({
-      selectedBasinId: 0,
-      temporalMode: 'raw',
-      temporalSigMask: null,
-      origFieldMeta: null,
-      diffMeta: null,
-      probePinned: false,
-      probeInfo: null,
-      showCrossSection: false,
-      showSliceX: false,
-      showSliceY: false,
-      showSliceZ: false,
-      transectMode: false,
-      transectPoints: [],
-      showIsoSurface: false,
-      cScale: 1,
-      cOffset: 0,
-      unitConversion: IDENTITY_CONVERSION,
-      hoverCoord: null,
-      sliceDragLabel: null,
-      showVectorOverlay: false,
-      showArrayGrid: false,
-      showSplitCompare: false,
-      showPythonExportModal: false,
-      exportBbox: null,
-      activeFilePaths: data.paths ?? filePaths,
-      multiFileInfo: {
+    if (gen !== _openGeneration) {
+      client.close();
+      return false;
+    }
+    resetDatasetScopedStores(
+      data,
+      client,
+      data.paths ?? filePaths,
+      {
         fileCount: data.multiFileCount ?? (data.paths?.length ?? filePaths.length),
         skippedFiles: data.skippedFiles ?? [],
         timeDim: data.timeDim ?? null,
@@ -417,29 +470,19 @@ export async function loadMultiNativeNetCDF(filePaths: string[], explicitToken?:
         yearMin: data.yearMin ?? null,
         yearMax: data.yearMax ?? null,
         tPerFile: data.tPerFile ?? 1,
-      },
-    });
-    const metaMap = new Map(data.fullMetadata.map((m: any) => [m.name, m]));
-    useGlobalStore.setState({
-      variables: Object.keys(data.variables).filter((k) => isPlottableVarInfo(k, metaMap)),
-      zMeta: data.fullMetadata,
-      detectedTime: null,
-      initStore: `local:${data.fileName}`,
-      titleDescription: {
-        title: `${data.fileName}`,
-        description: `Virtually merged ${data.multiFileCount ?? filePaths.length} files along ${data.timeDim ?? 'time'}`,
-      },
-      openVariables: true,
-    });
-    useZarrStore.setState({ useNC: true, useGT: false, ncModule: client });
+      }
+    );
     getDesktopBridge()?.setTitle?.(`${data.fileName} — Pelagic`);
     return true;
   } catch (error) {
+    if (gen !== _openGeneration) return false;
     console.error('Failed to open multi NetCDF files:', error);
     setStatus(`Failed: ${error instanceof Error ? error.message : String(error)}`);
     return false;
   } finally {
-    const currentStatus = useGlobalStore.getState().status;
-    if (currentStatus === 'Loading...') setStatus(null);
+    if (gen === _openGeneration) {
+      const currentStatus = useGlobalStore.getState().status;
+      if (currentStatus === 'Loading...') setStatus(null);
+    }
   }
 }

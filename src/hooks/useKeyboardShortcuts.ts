@@ -39,6 +39,43 @@ export function useKeyboardShortcuts() {
 
       if (e.key === "Escape") {
         const p = usePlotStore.getState();
+        // Let UpdateModal handle its own Escape so it can guard mid-download dismissal
+        if (p.showUpdateModal) return;
+        if (p.showCommandPalette) {
+          e.preventDefault();
+          p.setShowCommandPalette(false);
+          return;
+        }
+        if (p.showArrayGrid) {
+          e.preventDefault();
+          p.setShowArrayGrid(false);
+          return;
+        }
+        if (p.showSplitCompare) {
+          e.preventDefault();
+          p.setShowSplitCompare(false);
+          return;
+        }
+        if (p.showPythonExportModal) {
+          e.preventDefault();
+          p.setShowPythonExportModal(false);
+          return;
+        }
+        if (p.showAboutModal) {
+          e.preventDefault();
+          p.setShowAboutModal(false);
+          return;
+        }
+        if (p.showFeedbackModal) {
+          e.preventDefault();
+          p.setShowFeedbackModal(false);
+          return;
+        }
+        if (p.profileViewer?.active) {
+          e.preventDefault();
+          p.setProfileViewer({ varName: null, active: false });
+          return;
+        }
         if (p.showMetaModal) {
           e.preventDefault();
           p.setShowMetaModal(false);
@@ -77,6 +114,19 @@ export function useKeyboardShortcuts() {
       if (isTypingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
 
       const p = usePlotStore.getState();
+      const anyModalOpen =
+        p.showMetaModal ||
+        p.showDiffModal ||
+        p.showCommandPalette ||
+        p.showArrayGrid ||
+        p.showSplitCompare ||
+        p.showPythonExportModal ||
+        p.showAboutModal ||
+        p.showUpdateModal ||
+        p.showFeedbackModal ||
+        Boolean(p.profileViewer?.active);
+      if (anyModalOpen) return;
+
       if (e.key === "r" || e.key === "R") {
         e.preventDefault();
         performFullReset();

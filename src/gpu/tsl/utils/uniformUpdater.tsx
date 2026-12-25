@@ -2,8 +2,11 @@ import { useGlobalStore } from '@/stores/GlobalStore'
 import { usePlotStore } from '@/stores/PlotStore'
 import { useColormapStore } from '@/stores/ColormapStore'
 import { useEffect, useRef } from 'react'
-import { invalidate } from '@react-three/fiber'
+import { safeInvalidate as invalidate } from '@/lib/safeInvalidate'
 import * as THREE from 'three'
+
+const EMPTY_REMAP_PLACEHOLDER = new THREE.DataTexture();
+const EMPTY_BORDER_PLACEHOLDER = new THREE.DataTexture();
 import { useShallow } from 'zustand/shallow'
 import { useCoordBounds } from '@/hooks/useCoordBounds'
 import { useCSSVariable } from '@/components/ui'
@@ -65,11 +68,11 @@ export function uniformUpdater(){
     }, [animProg, plotType])
     // --- REPROJECTION --- //
     useEffect(()=>{
-        u.remapTexture.value = remapTexture?? new THREE.DataTexture();
+        u.remapTexture.value = remapTexture ?? EMPTY_REMAP_PLACEHOLDER;
         u.reproject.value = Boolean(remapTexture);		
     },[remapTexture])
     useEffect(()=>{
-        u.remapBorderTexture.value = remapBorders?? new THREE.DataTexture();
+        u.remapBorderTexture.value = remapBorders ?? EMPTY_BORDER_PLACEHOLDER;
         u.remapBorders.value = Boolean(remapBorders)
     },[remapBorders])
     // --- BORDERS --- //
@@ -149,13 +152,11 @@ export function uniformUpdater(){
             const cur = nodes[i]?.value;
             if (!cur || !cur.image || (cur.image.width === 1 && cur.image.height === 1)) continue;
             if (cur.minFilter === filter && cur.magFilter === filter && cur.wrapS === wrapS) continue;
-            const tex = cur.clone()
-            cur.dispose();
-            tex.minFilter = filter;
-            tex.magFilter = filter;
-            tex.wrapS = wrapS;
-            tex.needsUpdate = true;
-            u.map[i].value = tex;
+            // Update filter/wrap in place instead of cloning & disposing GlobalStore.mainTextures[i]
+            cur.minFilter = filter;
+            cur.magFilter = filter;
+            cur.wrapS = wrapS;
+            cur.needsUpdate = true;
             changed = true;
         }
         if (changed) invalidate();

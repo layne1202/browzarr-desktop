@@ -1,12 +1,50 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
-const { spawn } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const http = require("node:http");
 const https = require("node:https");
 const os = require("node:os");
 const path = require("node:path");
 
 const REPO_SLUG = "layne1202/pelagic";
+const ALLOWED_UPDATE_HOSTS = new Set([
+  "github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+]);
+
+function isAllowedUpdateUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ""));
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!ALLOWED_UPDATE_HOSTS.has(host)) return false;
+    if (host === "github.com") {
+      return parsed.pathname.toLowerCase().startsWith(`/${REPO_SLUG.toLowerCase()}/`);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedInstallerName(name) {
+  const low = String(name || "").toLowerCase();
+  if (process.platform === "win32") return low.endsWith(".exe");
+  if (process.platform === "darwin") return low.endsWith(".dmg");
+  return false;
+}
+
+function computeFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = fs.createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", reject);
+  });
+}
 
 function parseSemver(v) {
   const m = String(v || "").replace(/^v/i, "").match(/^(\d+)\.(\d+)\.(\d+)/);
@@ -53,162 +91,80 @@ function fetchJson(url, timeoutMs = 8000) {
   });
 }
 
-function downloadFileWithRedirects(url, destPath, onProgress, redirects = 0) {
+function downloadUpdateFile(url, destPath, onProgress, redirects = 0) {
   return new Promise((resolve, reject) => {
     if (redirects > 6) {
       reject(new Error("Too many redirects"));
       return;
     }
+    if (!isAllowedUpdateUrl(url)) {
+      reject(new Error(`Blocked untrusted update URL: ${url}`));
+      return;
+    }
+    let settled = false;
+    let out = null;
+    const fail = (err, resStream) => {
+      if (settled) return;
+      settled = true;
+      try { if (resStream) resStream.destroy(); } catch {}
+      try { if (out) out.destroy(); } catch {}
+      try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch {}
+      reject(err);
+    };
+
     const req = https.get(
       url,
       { headers: { "User-Agent": `Pelagic/${app.getVersion()}` }, timeout: 60000 },
       (res) => {
         if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          let nextUrl = "";
+          try {
+            nextUrl = new URL(res.headers.location, url).href;
+          } catch {
+            res.resume();
+            fail(new Error("Invalid redirect URL"), res);
+            return;
+          }
           res.resume();
-          downloadFileWithRedirects(res.headers.location, destPath, onProgress, redirects + 1).then(resolve, reject);
+          if (!isAllowedUpdateUrl(nextUrl)) {
+            fail(new Error(`Blocked untrusted redirect URL: ${nextUrl}`), res);
+            return;
+          }
+          settled = true;
+          downloadUpdateFile(nextUrl, destPath, onProgress, redirects + 1).then(resolve, reject);
           return;
         }
         if (!res.statusCode || res.statusCode >= 400) {
           res.resume();
-          reject(new Error(`HTTP ${res.statusCode}`));
+          fail(new Error(`HTTP ${res.statusCode}`), res);
           return;
         }
         const total = Number(res.headers["content-length"] || 0);
         let received = 0;
-        const out = fs.createWriteStream(destPath);
+        out = fs.createWriteStream(destPath);
         res.on("data", (chunk) => {
           received += chunk.length;
           if (onProgress && total > 0) onProgress(received, total);
         });
+        res.on("error", (err) => fail(err, res));
+        out.on("error", (err) => fail(err, res));
         res.pipe(out);
         out.on("finish", () => {
-          out.close(() => resolve({ path: destPath, bytes: received, expected: total }));
-        });
-        out.on("error", (err) => {
-          try { fs.unlinkSync(destPath); } catch {}
-          reject(err);
+          out.close((closeErr) => {
+            if (settled) return;
+            if (closeErr) {
+              fail(closeErr, res);
+              return;
+            }
+            settled = true;
+            resolve({ path: destPath, bytes: received, expected: total });
+          });
         });
       }
     );
     req.on("timeout", () => req.destroy(new Error("下载超时")));
-    req.on("error", reject);
+    req.on("error", (err) => fail(err, null));
   });
-}
-
-async function checkForUpdates(parentWin) {
-  const currentVer = app.getVersion();
-  const en = currentLang === "en";
-  const win = parentWin || BrowserWindow.getFocusedWindow() || windows.values().next().value;
-  try {
-    let latestTag = null;
-    let htmlUrl = `https://github.com/${REPO_SLUG}/releases`;
-    let notes = "";
-    let assets = [];
-
-    try {
-      const rel = await fetchJson(`https://api.github.com/repos/${REPO_SLUG}/releases/latest`);
-      if (rel?.tag_name) {
-        latestTag = String(rel.tag_name).replace(/^v/i, "");
-        htmlUrl = rel.html_url || htmlUrl;
-        notes = rel.body ? String(rel.body).slice(0, 320) : "";
-        assets = Array.isArray(rel.assets) ? rel.assets : [];
-      }
-    } catch (e) {
-      if (e?.statusCode === 404) {
-        const tags = await fetchJson(`https://api.github.com/repos/${REPO_SLUG}/tags?per_page=10`);
-        if (Array.isArray(tags) && tags.length > 0 && tags[0]?.name) {
-          latestTag = String(tags[0].name).replace(/^v/i, "");
-          htmlUrl = `https://github.com/${REPO_SLUG}`;
-        }
-      } else {
-        throw e;
-      }
-    }
-
-    if (!latestTag || !isNewerVersion(latestTag, currentVer)) {
-      await dialog.showMessageBox(win, {
-        type: "info",
-        title: en ? "Check for Updates" : "检查更新",
-        message: en ? `You're up to date (v${currentVer})` : `当前已是最新版本 (v${currentVer})`,
-        buttons: [en ? "OK" : "确定"],
-      });
-      return;
-    }
-
-    const wantExt = process.platform === "win32" ? ".exe" : process.platform === "darwin" ? ".dmg" : "";
-    const installerAsset = wantExt
-      ? assets.find((a) => typeof a?.name === "string" && a.name.toLowerCase().endsWith(wantExt) && a.browser_download_url)
-      : null;
-
-    if (!installerAsset) {
-      const resp = await dialog.showMessageBox(win, {
-        type: "info",
-        title: en ? "Update Available" : "发现新版本",
-        message: en ? `New version v${latestTag} available (current v${currentVer})` : `发现新版本 v${latestTag}（当前 v${currentVer}）`,
-        detail: notes || (en ? "Open GitHub Releases to download." : "点击「前往下载」打开 GitHub 发布页面。"),
-        buttons: [en ? "Download Page" : "前往下载", en ? "Later" : "稍后"],
-        defaultId: 0,
-        cancelId: 1,
-      });
-      if (resp.response === 0) shell.openExternal(htmlUrl);
-      return;
-    }
-
-    const resp = await dialog.showMessageBox(win, {
-      type: "info",
-      title: en ? "Update Available" : "发现新版本",
-      message: en ? `New version v${latestTag} available (current v${currentVer})` : `发现新版本 v${latestTag}（当前 v${currentVer}）`,
-      detail: `${notes ? notes + "\n\n" : ""}${en ? "Download and install automatically now?" : "是否立即自动下载并安装更新？"}`,
-      buttons: [en ? "Download & Install" : "立即下载并安装", en ? "Release Page" : "前往网页", en ? "Later" : "稍后"],
-      defaultId: 0,
-      cancelId: 2,
-    });
-    if (resp.response === 1) {
-      shell.openExternal(htmlUrl);
-      return;
-    }
-    if (resp.response !== 0) return;
-
-    const dest = path.join(app.getPath("temp"), installerAsset.name);
-    const origTitle = win?.getTitle() || "Pelagic";
-    let lastPct = -1;
-    const dl = await downloadFileWithRedirects(installerAsset.browser_download_url, dest, (recv, total) => {
-      const pct = Math.floor((recv / total) * 100);
-      if (pct !== lastPct && win && !win.isDestroyed()) {
-        lastPct = pct;
-        win.setProgressBar(recv / total);
-        win.setTitle(en ? `Downloading update ${pct}% — Pelagic` : `正在下载更新 ${pct}% — Pelagic`);
-      }
-    });
-    if (win && !win.isDestroyed()) {
-      win.setProgressBar(-1);
-      win.setTitle(origTitle);
-    }
-    if (installerAsset.size && dl.bytes !== installerAsset.size) {
-      throw new Error(en ? "Downloaded installer size mismatch" : "安装包下载不完整，请重试");
-    }
-
-    if (process.platform === "win32") {
-      const installDir = path.dirname(process.execPath);
-      const child = spawn(dest, ["/S", `/D=${installDir}`], {
-        detached: true,
-        stdio: "ignore",
-      });
-      child.unref();
-      app.quit();
-    } else {
-      await shell.openPath(dest);
-    }
-  } catch (err) {
-    if (win && !win.isDestroyed()) win.setProgressBar(-1);
-    await dialog.showMessageBox(win, {
-      type: "warning",
-      title: en ? "Update Check Failed" : "检查更新失败",
-      message: en ? "Unable to reach GitHub update server" : "暂时无法完成更新检测或下载",
-      detail: err instanceof Error ? err.message : String(err),
-      buttons: [en ? "OK" : "确定"],
-    });
-  }
 }
 
 function sendAction(action) {
@@ -224,17 +180,11 @@ const PYTHON_CANDIDATES = [
 const NC_EXT_RE = /\.(nc|nc3|nc4|netcdf)$/i;
 const BZPROJ_EXT_RE = /\.bzproj$/i;
 const RECENT_FILE = path.join(app.getPath("userData"), "recent-files.json");
-const LOG_FILE = path.join(app.getPath("userData"), "error.log");
-
 // Keep hardware WebGPU acceleration enabled across Windows & macOS GPUs
 app.commandLine.appendSwitch("ignore-gpu-blocklist");
 
 function logError(msg) {
-  try {
-    fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${msg}\n`, "utf8");
-  } catch {
-    // ignore
-  }
+  writeLog("ERROR", msg);
 }
 
 process.on("uncaughtException", (err) => {
@@ -246,9 +196,20 @@ process.on("unhandledRejection", (err) => {
 
 let backendProc = null;
 let backendPort = null;
+let stoppingBackend = false;
+let shutdownInProgress = false;
 const apiToken = crypto.randomBytes(32).toString("hex");
 let pendingFiles = [];
 const windows = new Set();
+
+function isLocalBackendOrigin(urlStr) {
+  if (!backendPort || typeof urlStr !== "string" || !urlStr) return false;
+  try {
+    return new URL(urlStr).origin === `http://127.0.0.1:${backendPort}`;
+  } catch {
+    return false;
+  }
+}
 
 function resolvePython() {
   for (const candidate of PYTHON_CANDIDATES) {
@@ -456,6 +417,9 @@ function startBackend() {
 
     proc.stderr.on("data", (chunk) => {
       stderrBuf += chunk.toString("utf8");
+      if (stderrBuf.length > 65536) {
+        stderrBuf = stderrBuf.slice(-65536);
+      }
     });
 
     proc.on("error", (err) => {
@@ -466,18 +430,72 @@ function startBackend() {
       }
     });
 
-    proc.on("exit", (code) => {
+    proc.on("exit", (code, sig) => {
       if (!settled) {
         settled = true;
         clearTimeout(timer);
-        rejectPromise(new Error(`Backend exited unexpectedly (code ${code}).\n${stderrBuf}`));
+        rejectPromise(new Error(`Backend exited unexpectedly (code ${code}, signal ${sig}).\n${stderrBuf}`));
+      } else if (!stoppingBackend) {
+        const msg = `Native NetCDF backend exited unexpectedly (code ${code}, signal ${sig}).`;
+        writeLog("ERROR", `${msg}\n${stderrBuf.slice(-2048)}`);
+        const win = BrowserWindow.getFocusedWindow() || windows.values().next().value;
+        if (win && !win.isDestroyed()) {
+          const en = currentLang === "en";
+          dialog.showMessageBox(win, {
+            type: "error",
+            title: en ? "Backend Crashed" : "数据引擎异常退出",
+            message: en ? "The native NetCDF backend stopped unexpectedly." : "本地 NetCDF 数据引擎意外退出。",
+            detail: en
+              ? `Exit code: ${code}. Please restart Pelagic to resume loading datasets.`
+              : `退出码：${code}。请重启 Pelagic 以继续读取数据文件。`,
+          }).catch(() => {});
+        }
       }
       backendProc = null;
     });
   });
 }
 
+function requestBackendShutdown(timeoutMs = 700) {
+  return new Promise((resolve) => {
+    if (!backendPort || !backendProc) {
+      resolve();
+      return;
+    }
+    let finished = false;
+    const done = () => {
+      if (!finished) {
+        finished = true;
+        resolve();
+      }
+    };
+    const req = http.request(
+      {
+        hostname: "127.0.0.1",
+        port: backendPort,
+        path: "/api/nc/shutdown",
+        method: "POST",
+        headers: {
+          "X-Browzarr-Token": apiToken,
+          "Content-Length": "2",
+          "Content-Type": "application/json",
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        res.resume();
+        res.on("end", done);
+      }
+    );
+    req.on("timeout", () => { req.destroy(); done(); });
+    req.on("error", done);
+    req.write("{}");
+    req.end();
+  });
+}
+
 function stopBackend() {
+  stoppingBackend = true;
   const proc = backendProc;
   const pid = proc?.pid;
   const tmpDir = backendTempDir;
@@ -486,21 +504,20 @@ function stopBackend() {
   if (pid) {
     try {
       if (process.platform === "win32") {
-        // Kill PyInstaller onefile bootloader + child nc_server.exe tree cleanly
-        const killer = spawn("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true, stdio: "ignore" });
-        if (tmpDir) {
-          killer.once("exit", () => {
-            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-          });
-        }
+        // Synchronous kill guarantees no orphan nc_server.exe processes survive app exit
+        execFileSync("taskkill", ["/F", "/T", "/PID", String(pid)], {
+          windowsHide: true,
+          stdio: "ignore",
+          timeout: 3000,
+        });
       } else {
         process.kill(pid);
       }
     } catch {
-      // ignore
+      // process may already have exited cleanly
     }
   }
-  if (tmpDir && process.platform !== "win32") {
+  if (tmpDir) {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
 }
@@ -537,6 +554,29 @@ function createWindow(initialFile = null) {
       shell.openExternal(url);
     }
     return { action: "deny" };
+  });
+
+  win.webContents.on("will-navigate", (event, navUrl) => {
+    if (!isLocalBackendOrigin(navUrl)) {
+      event.preventDefault();
+      if (/^https?:\/\//i.test(navUrl)) {
+        shell.openExternal(navUrl);
+      }
+    }
+  });
+
+  win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+    if (errorCode === -3) return; // ERR_ABORTED
+    writeLog("ERROR", `did-fail-load (${errorCode}): ${errorDescription} url=${validatedURL}`);
+    if (!win.isDestroyed()) {
+      const en = currentLang === "en";
+      dialog.showMessageBox(win, {
+        type: "error",
+        title: en ? "Page Load Failed" : "界面加载失败",
+        message: en ? "Failed to load Pelagic UI." : "无法加载 Pelagic 界面。",
+        detail: `${errorDescription} (${errorCode})`,
+      }).catch(() => {});
+    }
   });
 
   const isNcInit = initialFile && !BZPROJ_EXT_RE.test(initialFile);
@@ -783,20 +823,12 @@ function buildAppMenu() {
         },
         {
           label: en ? "Check for Updates" : "检查更新",
-          click: () => checkForUpdates(),
+          click: () => sendAction("tool-updates"),
         },
+        { type: "separator" },
         {
           label: en ? "About Pelagic" : "关于 Pelagic",
-          click: () => {
-            dialog.showMessageBox({
-              type: "info",
-              title: en ? "About Pelagic" : "关于 Pelagic",
-              message: `Pelagic v${app.getVersion()}`,
-              detail: en
-                ? "Author: layne\n\n© 2026 layne · Powered by WebGPU and native netCDF4/HDF5 engine."
-                : "作者：layne\n\n© 2026 layne · 基于 WebGPU 与独立原生 netCDF4/HDF5 引擎构建。",
-            });
-          },
+          click: () => sendAction("tool-about"),
         },
       ],
     },
@@ -806,7 +838,8 @@ function buildAppMenu() {
 
 // IPC handlers
 ipcMain.on("browzarr:get-token", (event) => {
-  event.returnValue = apiToken;
+  const frameUrl = event.senderFrame?.url || event.sender?.getURL?.() || "";
+  event.returnValue = isLocalBackendOrigin(frameUrl) ? apiToken : "";
 });
 ipcMain.on("browzarr:get-total-mem-gb", (event) => {
   event.returnValue = Math.round((os.totalmem() / (1024 ** 3)) * 10) / 10;
@@ -841,6 +874,109 @@ ipcMain.handle("browzarr:save-file-dialog", async (event, opts) => {
   fs.writeFileSync(res.filePath, String(opts?.content ?? ""), "utf8");
   return res.filePath;
 });
+ipcMain.handle("pelagic:check-updates", async () => {
+  const currentVer = app.getVersion();
+  try {
+    let latestTag = null;
+    let htmlUrl = `https://github.com/${REPO_SLUG}/releases`;
+    let notes = "";
+    let assets = [];
+    try {
+      const rel = await fetchJson(`https://api.github.com/repos/${REPO_SLUG}/releases/latest`);
+      if (rel?.tag_name) {
+        latestTag = String(rel.tag_name).replace(/^v/i, "");
+        htmlUrl = rel.html_url || htmlUrl;
+        notes = rel.body ? String(rel.body).slice(0, 1200) : "";
+        assets = Array.isArray(rel.assets) ? rel.assets : [];
+      }
+    } catch (e) {
+      if (e?.statusCode === 404) {
+        const tags = await fetchJson(`https://api.github.com/repos/${REPO_SLUG}/tags?per_page=10`);
+        if (Array.isArray(tags) && tags.length > 0 && tags[0]?.name) {
+          latestTag = String(tags[0].name).replace(/^v/i, "");
+          htmlUrl = `https://github.com/${REPO_SLUG}/releases`;
+        }
+      } else {
+        throw e;
+      }
+    }
+    const hasUpdate = Boolean(latestTag && isNewerVersion(latestTag, currentVer));
+    const wantExt = process.platform === "win32" ? ".exe" : process.platform === "darwin" ? ".dmg" : "";
+    const installerAsset = wantExt
+      ? assets.find((a) => typeof a?.name === "string" && a.name.toLowerCase().endsWith(wantExt) && a.browser_download_url)
+      : null;
+    return {
+      ok: true,
+      hasUpdate,
+      currentVersion: currentVer,
+      latestVersion: latestTag || currentVer,
+      releaseUrl: htmlUrl,
+      notes,
+      assetName: installerAsset?.name || null,
+      assetUrl: installerAsset?.browser_download_url || null,
+      assetSize: installerAsset?.size || 0,
+      assetDigest: typeof installerAsset?.digest === "string" ? installerAsset.digest : null,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle("pelagic:download-update", async (event, payload) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const url = String(payload?.url || "");
+  const name = path.basename(String(payload?.name || "Pelagic-Setup.exe"));
+  const expectedSize = Number(payload?.size || 0);
+  const expectedDigest = typeof payload?.digest === "string" ? payload.digest.trim() : "";
+  if (!isAllowedUpdateUrl(url)) {
+    return { ok: false, error: "Untrusted update download URL" };
+  }
+  if (!isAllowedInstallerName(name)) {
+    return { ok: false, error: "Invalid installer file extension" };
+  }
+  let dlDir = null;
+  try {
+    dlDir = fs.mkdtempSync(path.join(app.getPath("temp"), "pelagic-update-"));
+    const dest = path.join(dlDir, name);
+    let lastPct = -1;
+    const dl = await downloadUpdateFile(url, dest, (recv, total) => {
+      const pct = total > 0 ? Math.floor((recv / total) * 100) : 0;
+      if (pct !== lastPct && win && !win.isDestroyed()) {
+        lastPct = pct;
+        win.setProgressBar(total > 0 ? recv / total : -1);
+        win.webContents.send("pelagic:update-progress", { pct, received: recv, total });
+      }
+    });
+    if (win && !win.isDestroyed()) win.setProgressBar(-1);
+    if (expectedSize && dl.bytes !== expectedSize) {
+      try { fs.rmSync(dlDir, { recursive: true, force: true }); } catch {}
+      return { ok: false, error: "Downloaded installer size mismatch" };
+    }
+    if (expectedDigest && /^sha256:[0-9a-f]{64}$/i.test(expectedDigest)) {
+      const actualHex = await computeFileSha256(dest);
+      if (`sha256:${actualHex}`.toLowerCase() !== expectedDigest.toLowerCase()) {
+        try { fs.rmSync(dlDir, { recursive: true, force: true }); } catch {}
+        return { ok: false, error: "Downloaded installer SHA-256 verification failed" };
+      }
+    }
+    if (process.platform === "win32") {
+      const installDir = path.dirname(process.execPath);
+      const child = spawn(dest, ["/S", `/D=${installDir}`], { detached: true, stdio: "ignore" });
+      child.unref();
+      setTimeout(() => app.quit(), 250);
+    } else {
+      await shell.openPath(dest);
+    }
+    return { ok: true };
+  } catch (err) {
+    if (win && !win.isDestroyed()) win.setProgressBar(-1);
+    if (dlDir) {
+      try { fs.rmSync(dlDir, { recursive: true, force: true }); } catch {}
+    }
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
+
 ipcMain.handle("pelagic:submit-feedback", async (_event, payload) => {
   try {
     const queuePath = path.join(app.getPath("userData"), "feedback_queue.jsonl");
@@ -937,7 +1073,6 @@ if (!gotLock) {
 
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") {
-      stopBackend();
       app.quit();
     }
   });
@@ -946,7 +1081,27 @@ if (!gotLock) {
     if (windows.size === 0 && backendPort) createWindow(null);
   });
 
-  app.on("before-quit", () => {
+  app.on("before-quit", (event) => {
+    if (!shutdownInProgress && backendProc) {
+      event.preventDefault();
+      shutdownInProgress = true;
+      stoppingBackend = true;
+      const proc = backendProc;
+      Promise.race([
+        requestBackendShutdown(600).then(
+          () =>
+            new Promise((resolve) => {
+              if (!backendProc || proc.exitCode !== null) return resolve();
+              proc.once("exit", resolve);
+            })
+        ),
+        new Promise((resolve) => setTimeout(resolve, 1000)),
+      ]).finally(() => {
+        stopBackend();
+        app.quit();
+      });
+      return;
+    }
     stopBackend();
   });
 

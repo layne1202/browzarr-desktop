@@ -813,7 +813,7 @@ const FlatAxis = () =>{
 
   const yLine = useMemo(() =>{
     const geom = new LineSegmentsGeometry().setPositions([0, -(swap ? 1 : shapeRatio)-tickLength/2, 0, 0, (swap ? 1 : shapeRatio)+tickLength/2, 0]);
-    return new LineSegments2(geom, lineMat)},[shapeRatio, lineMat, swap, shapeRatio])
+    return new LineSegments2(geom, lineMat)},[shapeRatio, lineMat, swap])
   
   const tickGeom = useMemo(() => {
     return new LineSegmentsGeometry().setPositions([0, 0, 0, 0, 0, FLAT_AXIS_CONSTANTS.TICK_LENGTH]);

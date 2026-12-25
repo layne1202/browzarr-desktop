@@ -1,6 +1,6 @@
 "use client";
 import { FaPlus, FaMinus } from "react-icons/fa";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useAnalysisStore } from "@/stores/AnalysisStore";
 import { useGlobalStore } from "@/stores/GlobalStore";
 import { usePlotStore } from "@/stores/PlotStore";
@@ -96,7 +96,15 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
   const isMobile = useIsMobile();
   const thisWidth = isMobile ? 200 : 512;
 
+  const prevVarKeyRef = useRef<string | null>(null);
   useEffect(() => {
+    const nextKey = `${variable ?? ""}::${variable2 ?? ""}::${bivariate ? 1 : 0}`;
+    if (prevVarKeyRef.current === null) {
+      prevVarKeyRef.current = nextKey;
+      return;
+    }
+    if (prevVarKeyRef.current === nextKey) return;
+    prevVarKeyRef.current = nextKey;
     // Reset color & variable-scoped overlay states when switching variable or bivariate mode
     usePlotStore.setState({
       cScale: 1,

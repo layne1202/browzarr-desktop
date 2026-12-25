@@ -61,7 +61,9 @@ export function decodeCFTime(
   if (cal === '360_day') {
     const baseDays = baseY * 360 + (baseM - 1) * 30 + (baseD - 1) + (baseH * 3600 + baseMin * 60 + baseS) / 86400;
     for (let i = 0; i < values.length; i++) {
-      const total = baseDays + (Number(values[i]) * secPerUnit) / 86400;
+      const v = Number(values[i]);
+      if (!Number.isFinite(v)) continue;
+      const total = baseDays + (v * secPerUnit) / 86400;
       const whole = Math.floor(total);
       const y = Math.floor(whole / 360);
       const rem = whole - y * 360;
@@ -69,7 +71,7 @@ export function decodeCFTime(
       const d = (rem % 30) + 1;
       out.push({ year: y, month: mo, day: d, label: `${y}-${String(mo).padStart(2, '0')}`, yearFrac: y + (mo - 0.5) / 12 });
     }
-    return out;
+    return out.length ? out : null;
   }
 
   if (cal === 'noleap' || cal === '365_day') {
@@ -77,7 +79,9 @@ export function decodeCFTime(
     const doyBase = mdays.slice(0, baseM - 1).reduce((a, b) => a + b, 0) + (baseD - 1);
     const baseDays = baseY * 365 + doyBase + (baseH * 3600 + baseMin * 60 + baseS) / 86400;
     for (let i = 0; i < values.length; i++) {
-      const total = baseDays + (Number(values[i]) * secPerUnit) / 86400;
+      const v = Number(values[i]);
+      if (!Number.isFinite(v)) continue;
+      const total = baseDays + (v * secPerUnit) / 86400;
       const whole = Math.floor(total);
       const y = Math.floor(whole / 365);
       let rem = whole - y * 365;
@@ -89,11 +93,11 @@ export function decodeCFTime(
       const d = rem + 1;
       out.push({ year: y, month: mo, day: d, label: `${y}-${String(mo).padStart(2, '0')}`, yearFrac: y + (mo - 0.5) / 12 });
     }
-    return out;
+    return out.length ? out : null;
   }
 
   // Handle MATLAB datenum epoch "days since 0000-1-1" (e.g. BOA_Argo)
-  // NOTE: Date.UTC(1, 0, 1) maps 0..99 to 1900..1999 in JS — must use setUTCFullYear(1)!
+  // NOTE: Date.UTC(y, ...) maps 0..99 to 1900..1999 in JS — must use setUTCFullYear!
   if (unitStr.startsWith('day') && baseY === 0 && baseM === 1 && baseD === 1) {
     const epoch1 = new Date(0);
     epoch1.setUTCFullYear(1, 0, 1);
@@ -101,24 +105,33 @@ export function decodeCFTime(
     const baseMs0 = epoch1.getTime() - 366 * 86400 * 1000;
     const out0: DecodedDate[] = [];
     for (let i = 0; i < values.length; i++) {
-      const dt = new Date(baseMs0 + Number(values[i]) * 86400 * 1000);
+      const v = Number(values[i]);
+      if (!Number.isFinite(v)) continue;
+      const dt = new Date(baseMs0 + v * 86400 * 1000);
       const y = dt.getUTCFullYear();
       const mo = dt.getUTCMonth() + 1;
       const d = dt.getUTCDate();
       out0.push({ year: y, month: mo, day: d, label: `${y}-${String(mo).padStart(2, '0')}`, yearFrac: y + (mo - 0.5) / 12 });
     }
-    return out0;
+    return out0.length ? out0 : null;
   }
 
-  const baseMs = Date.UTC(baseY, baseM - 1, baseD, baseH, baseMin, baseS);
+  const baseDt = new Date(0);
+  baseDt.setUTCFullYear(baseY, baseM - 1, baseD);
+  baseDt.setUTCHours(baseH, baseMin, Math.floor(baseS), Math.round((baseS % 1) * 1000));
+  const baseMs = baseDt.getTime();
   for (let i = 0; i < values.length; i++) {
-    const dt = new Date(baseMs + Number(values[i]) * secPerUnit * 1000);
+    const v = Number(values[i]);
+    if (!Number.isFinite(v)) continue;
+    const dt = new Date(baseMs + v * secPerUnit * 1000);
     const y = dt.getUTCFullYear();
     const mo = dt.getUTCMonth() + 1;
     const d = dt.getUTCDate();
     const daysInYr = isLeapYear(y) ? 366 : 365;
-    const startYr = Date.UTC(y, 0, 1);
-    const doy = (dt.getTime() - startYr) / 86400000;
+    const startYrDt = new Date(0);
+    startYrDt.setUTCFullYear(y, 0, 1);
+    startYrDt.setUTCHours(0, 0, 0, 0);
+    const doy = (dt.getTime() - startYrDt.getTime()) / 86400000;
     out.push({
       year: y,
       month: mo,
@@ -127,7 +140,7 @@ export function decodeCFTime(
       yearFrac: y + doy / daysInYr,
     });
   }
-  return out;
+  return out.length ? out : null;
 }
 
 /** Complementary error function approximation for two-sided normal/t p-value */
@@ -351,7 +364,22 @@ export function computeAreaWeightedSeries(
     cosLat[y] = Math.max(0, Math.cos((Number(yArray[y]) * Math.PI) / 180));
   }
   const dLat = ny > 1 ? Math.abs(Number(yArray[ny - 1]) - Number(yArray[0])) / (ny - 1) : 1;
-  const dLon = nx > 1 ? Math.abs(Number(xArray[nx - 1]) - Number(xArray[0])) / (nx - 1) : 1;
+  let dLon = 1;
+  if (nx > 1) {
+    const diffs: number[] = [];
+    const sampleStep = Math.max(1, Math.floor((nx - 1) / 32));
+    for (let x = 1; x < nx; x += sampleStep) {
+      let dl = Math.abs(Number(xArray[x]) - Number(xArray[x - 1]));
+      if (dl > 180) dl = 360 - dl;
+      if (Number.isFinite(dl) && dl > 0) diffs.push(dl);
+    }
+    if (diffs.length > 0) {
+      diffs.sort((a, b) => a - b);
+      dLon = diffs[Math.floor(diffs.length / 2)];
+    } else {
+      dLon = Math.abs(Number(xArray[nx - 1]) - Number(xArray[0])) / (nx - 1) || 1;
+    }
+  }
   const cellAreaFactor = (111.32 * dLat) * (111.32 * dLon);
 
   const vals: number[] = [];
@@ -444,7 +472,7 @@ export function computeTemporalField(
   zUnits: string | undefined,
   mode: TemporalMode
 ): TemporalFieldResult | null {
-  if (shape.length < 3) return null;
+  if (shape.length !== 3) return null;
   const [nz, ny, nx] = shape;
   const stride = ny * nx;
   const dates = decodeCFTime(zArray, zUnits);
@@ -457,7 +485,7 @@ export function computeTemporalField(
 
   if (mode === 'climatology' || mode === 'anomaly') {
     const clim = new Float32Array(12 * stride);
-    const cnt = new Uint16Array(12 * stride);
+    const cnt = new Uint32Array(12 * stride);
     for (let z = 0; z < nz; z++) {
       const m = months[z] - 1;
       const srcOff = z * stride;
@@ -521,7 +549,7 @@ export function computeTemporalField(
               ? new Set([6, 7, 8])
               : new Set([9, 10, 11]);
     const out = new Float32Array(stride);
-    const cnt = new Uint16Array(stride);
+    const cnt = new Uint32Array(stride);
     for (let z = 0; z < nz; z++) {
       if (!allowed.has(months[z])) continue;
       const off = z * stride;

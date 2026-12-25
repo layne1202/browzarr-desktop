@@ -5,14 +5,27 @@
 }
 
 .transect-notice{
-    position: absolute;
+    position: fixed;
     left: 50%;
-    top:15%;
-    border-radius: 10px;
-    font-size: 32px;
-    background: var(--transect-bg);
+    top: 52px;
     transform: translateX(-50%);
-    filter: drop-shadow(0px 0px 5px var(--notice-shadow));
-    z-index: 4;
-    padding-inline: 1rem;
+    z-index: 70;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: 9999px;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    background: rgba(15, 23, 42, 0.88);
+    color: #f8fafc;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+    max-width: calc(100vw - 160px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
 }

@@ -2,12 +2,13 @@ import { usePlotStore } from "@/stores/PlotStore";
 import { useGlobalStore } from "@/stores/GlobalStore";
 import { useAnalysisStore } from "@/stores/AnalysisStore";
 import { useColormapStore } from "@/stores/ColormapStore";
-import { invalidate } from "@react-three/fiber";
+import { safeInvalidate } from "@/lib/safeInvalidate";
 import { createDataTexture } from "@/gpu/textures";
 import { reproject, resetProjection } from "@/gpu/textures/ProjectionTexture";
 import { DEFAULT_CENTRAL_LON, DEFAULT_NATIVE_CRS } from "@/data/geo/projectionPresets";
 import { IDENTITY_CONVERSION } from "@/lib/unitConversion";
 import { getAxisIndices } from "@/hooks/useAxisIndices";
+import { consumeSavedSparseSlice } from "@/lib/sparseComposite";
 
 /**
  * Fully restores the current plot to its clean initial viewing state:
@@ -27,7 +28,9 @@ export function performFullReset(): void {
   const hadDestCRS = Boolean(plot.destCRS);
   const diffMeta = plot.diffMeta;
   const origFieldMeta = plot.origFieldMeta;
-  const hadAnalysisOverlay = Boolean(diffMeta) || Boolean(origFieldMeta) || analysis.analysisMode;
+  const wasSparseComposite = plot.sparseViewMode === "composite";
+  const savedSparseSlice = wasSparseComposite ? consumeSavedSparseSlice() : null;
+  const hadAnalysisOverlay = Boolean(diffMeta) || Boolean(origFieldMeta) || analysis.analysisMode || wasSparseComposite;
 
   usePlotStore.setState({
     // Cross-sections & slices
@@ -39,12 +42,13 @@ export function performFullReset(): void {
     sliceXPos: 0.5,
     sliceYPos: 0.5,
     sliceZPos: 0.5,
+    ...(wasSparseComposite ? { sparseViewMode: "slice" as const } : {}),
     // Transect & timeseries picking
     transectMode: false,
     transectPoints: [],
     selectTS: false,
     colorIdx: 0,
-    animProg: 0,
+    animProg: wasSparseComposite ? (savedSparseSlice?.animProg ?? 0) : 0,
     // Volume clip ranges & transfer defaults
     xRange: [-1, 1],
     yRange: [-1, 1],
@@ -101,7 +105,10 @@ export function performFullReset(): void {
       analysisInfo: { operation: undefined, kernelOp: undefined } as any,
     });
     if (origFieldMeta) {
+      const restoredShape = (wasSparseComposite && savedSparseSlice?.shape) ? savedSparseSlice.shape : useGlobalStore.getState().dataShape;
+      const isEffectivelyFlat = restoredShape.length === 2 || (restoredShape.length === 3 && restoredShape.includes(1));
       useGlobalStore.setState({
+        ...(wasSparseComposite && savedSparseSlice?.shape ? { isFlat: isEffectivelyFlat, dataShape: restoredShape } : {}),
         valueScales: [{ minVal: origFieldMeta.minVal, maxVal: origFieldMeta.maxVal }],
         scalingFactors: [origFieldMeta.scaling],
       });
@@ -109,7 +116,10 @@ export function performFullReset(): void {
       cm.setFlipColormap(origFieldMeta.flipColormap);
       cm.setColormapName(origFieldMeta.colormapName);
     } else if (diffMeta) {
+      const restoredShape = (wasSparseComposite && savedSparseSlice?.shape) ? savedSparseSlice.shape : useGlobalStore.getState().dataShape;
+      const isEffectivelyFlat = restoredShape.length === 2 || (restoredShape.length === 3 && restoredShape.includes(1));
       useGlobalStore.setState({
+        ...(wasSparseComposite && savedSparseSlice?.shape ? { isFlat: isEffectivelyFlat, dataShape: restoredShape } : {}),
         valueScales: [{ minVal: diffMeta.origMin, maxVal: diffMeta.origMax }],
         scalingFactors: [diffMeta.origScaling],
       });
@@ -118,6 +128,14 @@ export function performFullReset(): void {
         cm.setFlipColormap(Boolean(diffMeta.origFlipColormap));
         cm.setColormapName(diffMeta.origColormapName);
       }
+    } else if (wasSparseComposite && savedSparseSlice) {
+      const restoredShape = savedSparseSlice.shape ?? useGlobalStore.getState().dataShape;
+      const isEffectivelyFlat = restoredShape.length === 2 || (restoredShape.length === 3 && restoredShape.includes(1));
+      useGlobalStore.setState({
+        isFlat: isEffectivelyFlat,
+        dataShape: restoredShape,
+        ...(savedSparseSlice.scales ? { valueScales: savedSparseSlice.scales } : {}),
+      });
     }
     try {
       createDataTexture();
@@ -147,11 +165,7 @@ export function performFullReset(): void {
     }
   }
 
-  try {
-    invalidate();
-  } catch {
-    // Ignore outside R3F context
-  }
+  safeInvalidate();
 }
 
 export type ToolModeTarget = "series" | "section" | "ocean" | "vector" | "modal";
@@ -210,9 +224,5 @@ export function prepareCleanToolMode(target: ToolModeTarget): void {
     useAnalysisStore.getState().setShowAnalysisPanel(false);
   }
   usePlotStore.setState(baseCleanup);
-  try {
-    invalidate();
-  } catch {
-    // Ignore outside R3F context
-  }
+  safeInvalidate();
 }

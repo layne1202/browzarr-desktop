@@ -2,7 +2,7 @@ import { OrbitControls } from '@react-three/drei';
 import React, { useMemo, useRef, useEffect } from 'react';
 import * as THREE from 'three/webgpu';
 import { PointCloud, DataCube, FlatMap, Sphere, CountryBorders, AxisLines, SphereBlocks, FlatBlocks, KeyFramePreviewer } from '@/components/plots';
-import { Canvas, invalidate, useThree } from '@react-three/fiber';
+import { Canvas, useThree } from '@react-three/fiber';
 import { ArrayToTexture, createDataTexture } from '@/gpu/textures';
 import { useAnalysisStore } from '@/stores/AnalysisStore';
 import { useColormapStore } from '@/stores/ColormapStore';
@@ -19,8 +19,8 @@ import { PointProbe } from '@/components/elements/PointProbe';
 import { LayerBar } from '@/components/elements/LayerBar';
 import { OceanAnalysisPanel } from '@/components/elements/OceanAnalysisPanel';
 import { MetadataModal } from '@/components/elements/MetadataModal';
-import { FeedbackModal } from '@/components/elements/FeedbackModal';
 import { DiffModal } from '@/components/elements/DiffModal';
+import { SparsePointsOverlay } from '@/components/plots/SparsePointsOverlay';
 import { CommandPalette } from '@/components/elements/CommandPalette';
 import { ArrayGridModal } from '@/components/elements/ArrayGridModal';
 import { SplitCompareModal } from '@/components/elements/SplitCompareModal';
@@ -39,6 +39,8 @@ import { GetCurrentArray } from '@/lib/helpers';
 import * as u from '@/gpu/tsl/utils/uniforms'
 import { useT } from '@/lib/i18n';
 import { getSeriesAxisCapability } from '@/lib/axisOrientation';
+import { findAdjacentValidSlice, setSparseViewModeAsync } from '@/lib/sparseComposite';
+import { markRendererReady, safeInvalidate as invalidate } from '@/lib/safeInvalidate';
 
 import { DEFAULT_NATIVE_CRS, computeSphereFocus, lonLatToSphereDir } from '@/data/geo/projectionPresets';
 
@@ -46,8 +48,126 @@ const SliceDragBadge = () => {
   const lbl = usePlotStore(s => s.sliceDragLabel);
   if (!lbl) return null;
   return (
-    <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[75] px-3 py-1 rounded-full bg-popover text-popover-foreground border border-primary/40 shadow-lg text-xs font-mono tabular-nums">
+    <div className="fixed top-[124px] left-1/2 -translate-x-1/2 z-[75] px-3 py-1 rounded-full bg-popover text-popover-foreground border border-primary/40 shadow-lg text-xs font-mono tabular-nums pointer-events-none">
       {lbl}
+    </div>
+  );
+};
+
+const SparseNoticeBadge = () => {
+  const { t } = useT();
+  const zh = t.plot === '绘图';
+  const sparseInfo = usePlotStore(s => s.sparseInfo);
+  const sparseViewMode = usePlotStore(s => s.sparseViewMode);
+  const sparseBoost = usePlotStore(s => s.sparseBoost);
+  const setSparseBoost = usePlotStore(s => s.setSparseBoost);
+  const animProg = usePlotStore(s => s.animProg);
+  const setAnimProg = usePlotStore(s => s.setAnimProg);
+  const plotType = usePlotStore(s => s.plotType);
+  if (!sparseInfo) return null;
+
+  const nz = sparseInfo.validCounts.length;
+  const maxIdx = Math.max(0, nz - 1);
+  const curIdx = Math.max(0, Math.min(maxIdx, Math.round(animProg * maxIdx)));
+  const curValid = sparseInfo.validCounts[curIdx] ?? sparseInfo.validCount;
+  const curPct = sparseInfo.totalCount > 0 ? (curValid / sparseInfo.totalCount) * 100 : sparseInfo.validPct;
+  const isEmpty = sparseViewMode === 'slice' && curValid === 0;
+  const prevValid = nz > 1 ? findAdjacentValidSlice(sparseInfo.validCounts, curIdx, -1) : null;
+  const nextValid = nz > 1 ? findAdjacentValidSlice(sparseInfo.validCounts, curIdx, 1) : null;
+  const jumpTo = (idx: number | null) => {
+    if (idx === null || maxIdx <= 0) return;
+    usePlotStore.setState({ animate: false });
+    setAnimProg(idx / maxIdx);
+    invalidate();
+  };
+
+  return (
+    <div className="fixed top-[88px] left-1/2 -translate-x-1/2 z-[64] flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-sky-500/35 bg-popover/92 backdrop-blur-xl px-2.5 py-1 text-[11px] font-medium text-popover-foreground shadow-md max-w-[calc(100vw-160px)]">
+      <span className={`size-2 rounded-full shrink-0 ${isEmpty ? 'bg-amber-400' : 'bg-sky-400'}`} />
+      {sparseViewMode === 'composite' ? (
+        <span className="tabular-nums whitespace-nowrap">
+          {zh
+            ? `全期合成 · ${sparseInfo.everValidCount.toLocaleString()} 格 (${sparseInfo.everValidPct.toFixed(1)}%)`
+            : `Composite · ${sparseInfo.everValidCount.toLocaleString()} cells (${sparseInfo.everValidPct.toFixed(1)}%)`}
+        </span>
+      ) : (
+        <span className="tabular-nums whitespace-nowrap">
+          {isEmpty
+            ? (zh ? '此月无观测 (0%)' : 'Empty month (0%)')
+            : (zh
+              ? `稀疏观测 ${curValid.toLocaleString()} 格 (${curPct.toFixed(2)}%)`
+              : `Sparse ${curValid.toLocaleString()} cells (${curPct.toFixed(2)}%)`)}
+        </span>
+      )}
+
+      {nz > 1 && (
+        <div className="inline-flex items-center rounded-full bg-muted/70 p-0.5 ml-0.5">
+          <button
+            type="button"
+            onClick={() => setSparseViewModeAsync('slice')}
+            className={`px-2 py-0.5 rounded-full text-[10.5px] cursor-pointer transition-colors ${
+              sparseViewMode === 'slice' ? 'bg-background text-foreground shadow-sm font-semibold' : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {zh ? '单月' : 'Slice'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSparseViewModeAsync('composite')}
+            className={`px-2 py-0.5 rounded-full text-[10.5px] cursor-pointer transition-colors ${
+              sparseViewMode === 'composite' ? 'bg-sky-500/20 text-sky-700 dark:text-sky-300 font-semibold' : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {zh ? '全期合成' : 'Composite'}
+          </button>
+        </div>
+      )}
+
+      {sparseViewMode === 'slice' && nz > 1 && (
+        <div className="inline-flex items-center gap-0.5">
+          <button
+            type="button"
+            disabled={prevValid === null}
+            onClick={() => jumpTo(prevValid)}
+            title={zh ? '跳到上一个有效观测月' : 'Previous non-empty month'}
+            className="h-5 px-1.5 rounded-full bg-muted/60 hover:bg-muted disabled:opacity-30 text-[10px] cursor-pointer"
+          >
+            ◀
+          </button>
+          <button
+            type="button"
+            disabled={curIdx === sparseInfo.peakIdx}
+            onClick={() => jumpTo(sparseInfo.peakIdx)}
+            title={zh ? '跳到观测覆盖最多的月份' : 'Jump to peak coverage month'}
+            className="h-5 px-2 rounded-full bg-muted/60 hover:bg-muted disabled:opacity-35 text-[10px] cursor-pointer whitespace-nowrap"
+          >
+            {zh ? '峰值月' : 'Peak'}
+          </button>
+          <button
+            type="button"
+            disabled={nextValid === null}
+            onClick={() => jumpTo(nextValid)}
+            title={zh ? '跳到下一个有效观测月' : 'Next non-empty month'}
+            className="h-5 px-1.5 rounded-full bg-muted/60 hover:bg-muted disabled:opacity-30 text-[10px] cursor-pointer"
+          >
+            ▶
+          </button>
+        </div>
+      )}
+
+      {sparseViewMode === 'slice' && !isEmpty && plotType === 'flat' && (
+        <button
+          type="button"
+          onClick={() => setSparseBoost(!sparseBoost)}
+          className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+            sparseBoost
+              ? 'bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/40 dark:border-sky-400/40'
+              : 'bg-muted/70 text-muted-foreground hover:text-foreground border border-border/60'
+          }`}
+        >
+          {sparseBoost ? (zh ? '点位增强' : 'Boost ON') : (zh ? '原始像元' : 'Raw Cells')}
+        </button>
+      )}
     </div>
   );
 };
@@ -300,7 +420,9 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       const dist = THREE.MathUtils.lerp(startDist, endDistNow, t);
       cam.position.copy(dir.multiplyScalar(dist));
       controls.target.lerpVectors(startTarget, endTarget, t);
-      cam.up.lerpVectors(startUp, endUp, t).normalize();
+      cam.up.lerpVectors(startUp, endUp, t);
+      if (cam.up.lengthSq() < 1e-8) cam.up.set(0, 1, 0);
+      else cam.up.normalize();
       if (useOrtho) {
         (cam as THREE.OrthographicCamera).zoom = THREE.MathUtils.lerp(startZoom, targetZoomNow, t);
         (cam as THREE.OrthographicCamera).updateProjectionMatrix();
@@ -362,7 +484,9 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       const dir = new THREE.Vector3(dx, dy, dz).normalize();
       const dist = THREE.MathUtils.lerp(startDist, endDistNow, tZoom);
       cam.position.copy(dir.multiplyScalar(dist));
-      cam.up.lerpVectors(startUp, endUp, t).normalize();
+      cam.up.lerpVectors(startUp, endUp, t);
+      if (cam.up.lengthSq() < 1e-8) cam.up.set(0, 1, 0);
+      else cam.up.normalize();
       controls.target.set(0, 0, 0);
       if (useOrtho) {
         (cam as THREE.OrthographicCamera).zoom = THREE.MathUtils.lerp(startZoom, endZoomNow, tZoom);
@@ -426,7 +550,9 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       const dir = slerpDir(startDir, endDir, t);
       const dist = THREE.MathUtils.lerp(startDist, endDistNow, tDist);
       cam.position.copy(dir.multiplyScalar(dist));
-      cam.up.lerpVectors(startUp, endUp, t).normalize();
+      cam.up.lerpVectors(startUp, endUp, t);
+      if (cam.up.lengthSq() < 1e-8) cam.up.set(0, 1, 0);
+      else cam.up.normalize();
       controls.target.set(0, 0, 0);
       if (useOrtho) {
         (cam as THREE.OrthographicCamera).zoom = THREE.MathUtils.lerp(startZoom, endZoomNow, tDist);
@@ -477,8 +603,12 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
 
   // ---- Switch from Perspective to Orthographic ---- //
   useEffect(()=>{
+    if (animCancelRef.current !== null) {
+      cancelAnimationFrame(animCancelRef.current);
+      animCancelRef.current = null;
+    }
     let newCamera;
-    const aspect = size.width / size.height
+    const aspect = size.width / Math.max(size.height, 1)
     if (useOrtho){
       newCamera = new THREE.OrthographicCamera()
       
@@ -491,16 +621,20 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       
       // For orthographic, use the target direction but normalize the position
       const target = orbitRef.current?.target || new THREE.Vector3(0, 0, 0)
-      const direction = camera.position.clone().sub(target).normalize()
+      const direction = camera.position.clone().sub(target)
+      if (direction.lengthSq() < 1e-8) direction.set(0, 0, 1)
+      else direction.normalize()
+      newCamera.up.copy(camera.up.lengthSq() > 1e-8 ? camera.up : new THREE.Vector3(0, 1, 0))
       newCamera.position.copy(target).add(direction.multiplyScalar(10)) // Fixed distance
       newCamera.lookAt(target)
       
       newCamera.updateProjectionMatrix()
     } else {
       newCamera = new THREE.PerspectiveCamera(50, aspect)
-      const dir = camera.position.lengthSq() > 0
+      const dir = camera.position.lengthSq() > 1e-8
         ? camera.position.clone().normalize()
         : new THREE.Vector3(0, 0, 1)
+      newCamera.up.copy(camera.up.lengthSq() > 1e-8 ? camera.up : new THREE.Vector3(0, 1, 0))
       const dist = getTargetPerspDistance()
       newCamera.position.copy(dir.multiplyScalar(dist))
       newCamera.lookAt(0, 0, 0)
@@ -701,7 +835,7 @@ const Plot = () => {
     }
   },[analysisMode])
   useEffect(()=>{ // Reset texture after analysis mode
-    if(!analysisMode && show){
+    if(!analysisMode && show && usePlotStore.getState().sparseViewMode !== 'composite'){
       createDataTexture();
     }
   },[analysisMode])
@@ -714,15 +848,21 @@ const Plot = () => {
   },[show, borderCompatible, plotType, dataShape, setPlotType])
 
   useEffect(()=>{ // Switch Texture array bit-depth
-    if(show){
-      (async () =>{
-        const newText = await ArrayToTexture({data:analysisMode ? analysisArray : GetCurrentArray(), shape:dataShape},valueScales[0],useF16Textures);
-        if (newText){
-          setMainTextures(newText)
-        }
-      })()
-    } setStatus(null)
-  },[useF16Textures])
+    if (!show) { setStatus(null); return; }
+    let cancelled = false;
+    (async () =>{
+      const gs = useGlobalStore.getState();
+      const ans = useAnalysisStore.getState();
+      const arr = ans.analysisMode ? ans.analysisArray : GetCurrentArray();
+      if (!arr || !gs.valueScales?.[0]) return;
+      const newText = await ArrayToTexture({data: arr, shape: gs.dataShape}, gs.valueScales[0], useF16Textures);
+      if (!cancelled && newText){
+        setMainTextures(newText)
+      }
+    })();
+    setStatus(null);
+    return () => { cancelled = true; };
+  },[useF16Textures, show, analysisMode, analysisArray, dataShape, valueScales, setMainTextures, setStatus])
 
   const prevUniqueRep = useRef(false);
   const prevPlotTypeRef = useRef<string | null>(null);
@@ -752,6 +892,7 @@ const Plot = () => {
     }
     SetTextures()
     prewarmStarfield()
+    return () => { markRendererReady(false); };
   },[])
   const Nav = useMemo(()=>Navbar,[])
   return (
@@ -763,6 +904,7 @@ const Plot = () => {
       {keyFrameEditor && <KeyFrames />}
       <TransectNotice />
       <DiffBadge />
+      <SparseNoticeBadge />
       {show && <Colorbar metadata={stableMetadata}/>}
       <Nav />
       <AxisBars />
@@ -772,7 +914,6 @@ const Plot = () => {
       <PointProbe />
       <OceanAnalysisPanel />
       <MetadataModal />
-      <FeedbackModal />
       <DiffModal />
       <AnalysisOptions />
       <CommandPalette />
@@ -785,6 +926,7 @@ const Plot = () => {
         flat
         linear
         frameloop={useEditor ? "never" : "demand"}
+        onCreated={() => { markRendererReady(true); }}
         gl={async (props) => {
           const adapter = await navigator.gpu?.requestAdapter()
           const maxDim = adapter?.limits.maxTextureDimension2D ?? 8192
@@ -797,6 +939,7 @@ const Plot = () => {
           const canvas = props.canvas as HTMLCanvasElement
           renderer.setPixelRatio(DPR)
           renderer.setSize(canvas.clientWidth, canvas.clientHeight, false)
+          markRendererReady(true)
           return renderer
         }}
         dpr={[DPR,DPR]}
@@ -825,6 +968,7 @@ const Plot = () => {
         {plotType == "flat" && show && <>
           {!displaceFaces && <FlatMap /> }
           {displaceFaces && <FlatBlocks />}
+          <SparsePointsOverlay />
         </>
         }
       </Canvas>

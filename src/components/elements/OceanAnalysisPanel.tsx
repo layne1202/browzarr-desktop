@@ -888,7 +888,7 @@ export const OceanAnalysisPanel = () => {
                       basinSeriesTab === "multiTs" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    <Files className="size-3 text-sky-400" />
+                    <Files className="size-3 text-sky-700 dark:text-sky-400" />
                     {zh ? "格点序列" : "Point TS"}
                   </button>
                 )}
@@ -992,7 +992,7 @@ export const OceanAnalysisPanel = () => {
                 </div>
 
                 {mfError && (
-                  <div className="text-[10.5px] text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded px-2 py-1">
+                  <div className="text-[10.5px] text-rose-700 dark:text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded px-2 py-1">
                     {mfError}
                   </div>
                 )}
@@ -1176,7 +1176,7 @@ export const OceanAnalysisPanel = () => {
                 </div>
 
                 {mfProfError && (
-                  <div className="text-[10.5px] text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded px-2 py-1">
+                  <div className="text-[10.5px] text-rose-700 dark:text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded px-2 py-1">
                     {mfProfError}
                   </div>
                 )}
@@ -1373,7 +1373,7 @@ export const OceanAnalysisPanel = () => {
                 {isMultiTimeMerged && (
                   <div className="rounded-xl border border-sky-500/25 bg-sky-500/10 p-2.5 space-y-2">
                     <div className="flex items-center justify-between text-[10.5px]">
-                      <span className="inline-flex items-center gap-1 font-medium text-sky-400">
+                      <span className="inline-flex items-center gap-1 font-medium text-sky-700 dark:text-sky-400">
                         <Files className="size-3.5" />
                         {zh
                           ? `多文件流式统计 · ${multiFileInfo!.fileCount} 个文件（${multiFileInfo?.yearMin ?? ""}–${multiFileInfo?.yearMax ?? ""}）`
@@ -1490,7 +1490,7 @@ export const OceanAnalysisPanel = () => {
                     />
                   </span>
                   {busyTemporal ? (
-                    <span className="inline-flex items-center gap-1 text-sky-400">
+                    <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400">
                       <Loader2 className="size-3 animate-spin" />
                       {zh ? "计算中" : "Computing"}
                     </span>

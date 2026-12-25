@@ -34,7 +34,7 @@ const checkForCRS = (metadata: Record<string, string>): string | undefined =>{
 
 export const parseExtent = async () => {
 	const {xArray, yArray} = getDimAxis()
-	if (typeof xArray[0] === 'bigint' || typeof yArray[0] === 'bigint'){ // e.g. transposed time axis. Not geographic
+	if (!xArray?.length || !yArray?.length || typeof xArray[0] === 'bigint' || typeof yArray[0] === 'bigint'){ // e.g. empty or transposed time axis. Not geographic
 		usePlotStore.setState({
 			nativeCRS: undefined,
 			lonExtent: [-180, 180], latExtent: [-90, 90],
@@ -48,13 +48,13 @@ export const parseExtent = async () => {
 	const {metadata, variables, flipY} = useGlobalStore.getState()
 	const hasCRS = metadata ? hasAny(metadata, COMMON_CRS_NAMES) : false;
 	const hasPointer = metadata ? hasAny(metadata, COMMON_POINTER_NAMES) : false;
-	const hasCRSVar = COMMON_CRS_NAMES.some(k => k in variables);
+	const hasCRSVar = COMMON_CRS_NAMES.some(k => variables.includes(k));
 	let validCRS = undefined
 	if (hasCRS && metadata){ // Metadata can't be undefined while hasCRS is true, but whatever
 		validCRS = checkForCRS(metadata)
 	}else if (hasPointer && metadata){
 		for (const varName of COMMON_POINTER_NAMES){
-			if (!(varName in variables)) continue;
+			if (!variables.includes(varName)) continue;
 			validCRS = checkForCRS(await GetAttributes(varName));
 			if (validCRS) break;
 		}
@@ -65,13 +65,30 @@ export const parseExtent = async () => {
 			if (validCRS) break;
 		}
 	}
-	const xMin = Number(xArray[0]);
-	const xMax = Number(xArray[xArray.length - 1]);
-	const yStart = Number(yArray[0]);
-	const yEnd = Number(yArray[yArray.length - 1]);
+	const rawXMin = Number(xArray[0]);
+	const rawXMax = Number(xArray[xArray.length - 1]);
+	const rawYStart = Number(yArray[0]);
+	const rawYEnd = Number(yArray[yArray.length - 1]);
+	if (!Number.isFinite(rawXMin) || !Number.isFinite(rawXMax) || !Number.isFinite(rawYStart) || !Number.isFinite(rawYEnd)) {
+		usePlotStore.setState({
+			nativeCRS: validCRS,
+			lonExtent: [-180, 180], latExtent: [-90, 90],
+			lonResolution: 1, latResolution: 1,
+			originalExtent: [-180, 180, -90, 90],
+			is360Deg: false
+		})
+		useGlobalStore.setState({ borderCompatible: Boolean(validCRS) })
+		return
+	}
+	const xMin = rawXMin;
+	const xMax = rawXMax;
+	const yStart = rawYStart;
+	const yEnd = rawYEnd;
 	// Guard degenerate length-1 axes so resolution never becomes NaN in Sphere/Flat UV shaders
-	const xRes = xArray.length >= 2 ? Math.abs(Number(xArray[1]) - xMin) || 1 : 1;
-	const yRes = yArray.length >= 2 ? Math.abs(Number(yArray[1]) - yStart) || 1 : 1;
+	const xStepRaw = xArray.length >= 2 ? Math.abs(Number(xArray[1]) - xMin) : 1;
+	const yStepRaw = yArray.length >= 2 ? Math.abs(Number(yArray[1]) - yStart) : 1;
+	const xRes = (Number.isFinite(xStepRaw) && xStepRaw > 0) ? xStepRaw : 1;
+	const yRes = (Number.isFinite(yStepRaw) && yStepRaw > 0) ? yStepRaw : 1;
 
 	const { dimNames, dimUnits } = useGlobalStore.getState();
 	const { xIdx, yIdx } = getAxisIndices();
@@ -79,15 +96,26 @@ export const parseExtent = async () => {
 	const yName = (dimNames[yIdx] ?? '').toLowerCase();
 	const xUnit = (dimUnits[xIdx] ?? '').toLowerCase();
 	const yUnit = (dimUnits[yIdx] ?? '').toLowerCase();
-	const looksLon = /^(lon|longitude|long|nav_lon|xlon)$/.test(xName) || /degrees?[_ ]*(e|east)/.test(xUnit);
-	const looksLat = /^(lat|latitude|nav_lat|ylat)$/.test(yName) || /degrees?[_ ]*(n|north)/.test(yUnit);
-	const lonLo = Math.min(xMin, xMax);
-	const lonHi = Math.max(xMin, xMax);
+	const looksLon = /^(lon|longitude|long|nav_lon|xlon|x)$/.test(xName) || /degrees?[_ ]*(e|east)/.test(xUnit);
+	const looksLat = /^(lat|latitude|nav_lat|ylat|y)$/.test(yName) || /degrees?[_ ]*(n|north)/.test(yUnit);
+	// Detect antimeridian-wrapping longitude arrays like JAMSTEC [0.5, 1.5, ..., 179.5, -179.5, ..., -0.5]
+	// where naive min/max collapses a 360° global grid into a 1° strip!
+	let lonWrappedGlobal = false;
+	if (looksLon && xArray.length >= 20 && xMin >= 0 && xMax < 0 && xRes > 0 && xRes <= 10) {
+		for (let i = 1; i < xArray.length; i++) {
+			if (Number(xArray[i]) - Number(xArray[i - 1]) < -180) {
+				lonWrappedGlobal = true;
+				break;
+			}
+		}
+	}
+	const lonLo = lonWrappedGlobal ? 0 : Math.min(xMin, xMax);
+	const lonHi = lonWrappedGlobal ? 360 : Math.max(xMin, xMax);
 	const yMin = Math.min(yStart, yEnd);
 	const yMax = Math.max(yStart, yEnd);
 	const inGeoBounds = lonLo >= -185 && lonHi <= 365 && yMin >= -90.5 && yMax <= 90.5;
 
-	const is360Deg = (looksLon || Boolean(validCRS)) && lonHi > 180 && lonHi <= 365;
+	const is360Deg = lonWrappedGlobal || ((looksLon || Boolean(validCRS)) && lonHi > 180 && lonHi <= 365);
 	// Require actual geographic evidence (axis name/unit or CRS) in addition to numeric bounds
 	// so abstract small matrices like (50, 50) never get painted with world coastlines.
 	const borderCompatible = Boolean(validCRS) || (inGeoBounds && looksLon && looksLat);
@@ -101,11 +129,11 @@ export const parseExtent = async () => {
 	}
 	usePlotStore.setState({
 		nativeCRS:validCRS,
-		lonExtent:[xMin, xMax],
+		lonExtent: xExtent as [number, number],
 		latExtent:yExtent as [number, number],
 		lonResolution:xRes,
 		latResolution:yRes,
-		originalExtent:[xMin, xMax, yExtent[0], yExtent[1]],
+		originalExtent: [xExtent[0], xExtent[1], yExtent[0], yExtent[1]],
 		is360Deg
 	})
 	useGlobalStore.setState({

@@ -159,55 +159,59 @@ function createIrregularUV(
     texture.flipY = false;
     texture.needsUpdate = true;
     const prevBorders = useGlobalStore.getState().remapBorders;
-    if (prevBorders && prevBorders !== texture) prevBorders.dispose();
     useGlobalStore.setState({remapBorders:texture})
+    if (prevBorders && prevBorders !== texture) {
+        requestAnimationFrame(() => prevBorders.dispose());
+    }
 }
 
 function createInverseUV(
 	xArray: Array<number>,
 	yArray: Array<number>,
-    is360: boolean,
+    _is360: boolean,
 	resolution : number,
 ) {
-	// Creates an inverse UV map: for each normalized (x, y) position,
-	// stores the (i, j) index into xArray/yArray that best matches it.
+	// Creates an inverse UV map in canonical [-180, 180] x [-90, 90] geographic mask space
+	// (matching giveMaskUV directly with zero is360 shift ambiguity inside shaders).
 	const width = resolution*2; 
 	const height = resolution;
 
-    //We assume all irregular grids are in degrees for now. 
-	const normX = normalizeArray(xArray, is360? 0 : -180 , is360 ? 360 : 180);
+	const wrapLon180 = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180;
+	const lonPairs = Array.from(xArray, (v, idx) => ({ lon: wrapLon180(Number(v)), idx }));
+	lonPairs.sort((a, b) => a.lon - b.lon);
+	const sortedLon = lonPairs.map(p => p.lon);
+	const origLonIdx = lonPairs.map(p => p.idx);
+	const lonMin = sortedLon[0] ?? -180;
+	const lonMax = sortedLon[sortedLon.length - 1] ?? 180;
+	const avgLonStep = sortedLon.length > 1 ? (lonMax - lonMin) / (sortedLon.length - 1) : 0;
+	const isGlobalLon = (lonMax - lonMin) + avgLonStep >= 355;
+
 	const normY = normalizeArray(yArray, -90, 90);
-    const [xMin, xMax] = ArrayMinMax(normX);
-    const [yMin, yMax] = ArrayMinMax(normY);
+	const [yMin, yMax] = ArrayMinMax(normY);
 
     // Precompute 1D column lookup tables (~40x faster: avoids 2M redundant binary searches)
     const iNormTable = new Uint16Array(width);
     const uValidTable = new Uint8Array(width);
     const xDenom = xArray.length > 1 ? xArray.length : 1;
-    const xSpan = xMax - xMin;
-    const avgXStep = xArray.length > 1 ? xSpan / (xArray.length - 1) : 0;
-    // Treat full-globe longitude grids (e.g. -180..179.5 or 0..359) as cyclically continuous
-    // so the 0.5°/1° antimeridian wrap gap never draws a vertical NaN stripe at 180°.
-    const isGlobalLon = xSpan + avgXStep >= 0.99;
-    const isXAsc = xArray.length <= 1 || normX[xArray.length - 1] >= normX[0];
-    const firstXIdx = isXAsc ? 0 : xArray.length - 1;
-    const lastXIdx = isXAsc ? xArray.length - 1 : 0;
+    const lastPos = sortedLon.length - 1;
     for (let i = 0; i < width; i++) {
         const u = width > 1 ? (i + 0.5) / width : 0;
-        let iIdx = findNearestIndex(normX, u);
-        if (isGlobalLon && xArray.length > 1) {
-            if (u > xMax) {
-                const distLast = Math.abs(u - normX[lastXIdx]);
-                const distFirst = Math.abs((normX[firstXIdx] + 1) - u);
-                iIdx = distFirst < distLast ? firstXIdx : lastXIdx;
-            } else if (u < xMin) {
-                const distFirst = Math.abs(normX[firstXIdx] - u);
-                const distLast = Math.abs(u - (normX[lastXIdx] - 1));
-                iIdx = distLast < distFirst ? lastXIdx : firstXIdx;
+        const targetLon = -180 + u * 360;
+        let pos = findNearestIndex(sortedLon, targetLon);
+        if (isGlobalLon && sortedLon.length > 1) {
+            if (targetLon > lonMax) {
+                const distLast = Math.abs(targetLon - sortedLon[lastPos]);
+                const distFirst = Math.abs((sortedLon[0] + 360) - targetLon);
+                pos = distFirst < distLast ? 0 : lastPos;
+            } else if (targetLon < lonMin) {
+                const distFirst = Math.abs(sortedLon[0] - targetLon);
+                const distLast = Math.abs(targetLon - (sortedLon[lastPos] - 360));
+                pos = distLast < distFirst ? lastPos : 0;
             }
         }
+        const iIdx = origLonIdx[pos] ?? 0;
         iNormTable[i] = THREE.DataUtils.toHalfFloat(xArray.length > 1 ? (iIdx + 0.5) / xDenom : 0);
-        uValidTable[i] = (isGlobalLon || (u >= xMin && u <= xMax)) ? 1 : 0;
+        uValidTable[i] = (isGlobalLon || (targetLon >= lonMin && targetLon <= lonMax)) ? 1 : 0;
     }
     const oneHalf = THREE.DataUtils.toHalfFloat(1);
     const zeroHalf = THREE.DataUtils.toHalfFloat(0);
@@ -308,11 +312,9 @@ export function reproject(resolution: number = 360){
         usePlotStore.setState({ nativeCRS });
     }
 	const insufficientCRS = !nativeCRS || !destCRS
-    if (remapTexture) remapTexture.dispose();
     if (plotType == 'sphere' || plotType == 'volume' || plotType == 'point-cloud') {
         // Switching from a reprojected FlatMap leaves axisDimArrays in meters and shape.y at projection aspect;
         // restore geographic degrees & true data aspect before building irregular remapBorders for Volume/PointCloud.
-        if (remapBorders) remapBorders.dispose();
         const curShape = useGlobalStore.getState().shape;
         const { dataShape } = useGlobalStore.getState();
         const nyRaw = dataShape.length >= 2 ? dataShape[dataShape.length - 2] : 0;
@@ -328,10 +330,13 @@ export function reproject(resolution: number = 360){
             axisDimNames: dimNames,
             shape: restoredShape,
         });
+        if (remapTexture) requestAnimationFrame(() => remapTexture.dispose());
+        if (remapBorders) requestAnimationFrame(() => remapBorders.dispose());
     } else {
         useGlobalStore.setState({
             remapTexture: undefined,
         });
+        if (remapTexture) requestAnimationFrame(() => remapTexture.dispose());
     }
     if (!borderCompatible) return;
     if (!xArray || !yArray || xArray.length < 2 || yArray.length < 2) return;
@@ -352,8 +357,8 @@ export function reproject(resolution: number = 360){
     if (!isUniformStep(xArray) || !isUniformStep(yArray)) {
         createIrregularUV(xArray, yArray, flipY);
     } else if (remapBorders) {
-        remapBorders.dispose();
         useGlobalStore.setState({ remapBorders: undefined });
+        requestAnimationFrame(() => remapBorders.dispose());
     }
 
     const [xMinRaw, xMaxRaw] = ArrayMinMax(xArray);
@@ -598,8 +603,8 @@ export function reproject(resolution: number = 360){
     texture.wrapS = THREE.ClampToEdgeWrapping;
     texture.wrapT = THREE.ClampToEdgeWrapping;
     texture.needsUpdate = true;
-    if (remapTexture) remapTexture.dispose();
     useGlobalStore.setState({remapTexture: texture})
+    if (remapTexture && remapTexture !== texture) requestAnimationFrame(() => remapTexture.dispose());
     // ---- Update Axis and Shape information ----//
     const crsCheck = proj4(destCRS);
     const {axisDimArrays, axisDimUnits, axisDimNames, shape} = useGlobalStore.getState()

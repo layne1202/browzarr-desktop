@@ -341,6 +341,13 @@ export const MetaData = ({ meta, metadata, onPlotComplete }: Props) => {
     },[selectionInfo])
     // --- PLOT FUNCTION --- //
     function handlePlot(){
+        // Adaptive path for Argo / BGC-Argo (DOXY_ADJUSTED) / EN4 / GTSPP profile_table files:
+        // Open dedicated Profile / Station Map / Section viewer instead of a meaningless globe!
+        if ((meta as any)?.gridType === 'profile_table' && meta.name) {
+            usePlotStore.getState().setProfileViewer({ varName: meta.name, active: true });
+            onPlotComplete?.();
+            return;
+        }
         setDimArrays(dimArrays);
         setDimNames(dimNames);
         setDimUnits(dimUnits);
@@ -467,6 +474,7 @@ export const MetaData = ({ meta, metadata, onPlotComplete }: Props) => {
                     {(() => {
                         const isZh = t.plot === '绘图';
                         const isStringVar = /str|bytes|char|object|^\|S|^<U|^<S/i.test(String(meta?.dtype ?? ''));
+                        const isProfileTable = (meta as any)?.gridType === 'profile_table';
                         const unplottableMsg = isStringVar
                             ? (isZh ? '文本/字符串变量不支持绘图（可点上方「属性」查看元数据）' : 'String variable cannot be plotted (click Attributes above)')
                             : dataLength === 0
@@ -479,7 +487,14 @@ export const MetaData = ({ meta, metadata, onPlotComplete }: Props) => {
                         const estBytes = Number((meta as any)?.estimatedFloat32Bytes ?? 0);
                         return (
                             <>
-                                {gridWarnings.length > 0 && (
+                                {isProfileTable && (
+                                    <div className="text-[11px] text-sky-400 bg-sky-500/10 border border-sky-500/25 rounded-md px-2.5 py-1.5 leading-relaxed">
+                                        {isZh
+                                            ? '检测到剖面观测数据，点击绘图将打开自适应「垂直廓线 / 站位分布 / 剖面矩阵」视图。'
+                                            : 'Observation profile table detected. Opens adaptive Profile / Station Map / Section viewer.'}
+                                    </div>
+                                )}
+                                {!isProfileTable && gridWarnings.length > 0 && (
                                     <div className="text-[10.5px] text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-md px-2.5 py-1.5 space-y-1">
                                         {gridWarnings.map((w, wi) => <div key={wi}>⚠ {w}</div>)}
                                     </div>
@@ -510,12 +525,12 @@ export const MetaData = ({ meta, metadata, onPlotComplete }: Props) => {
                                     </div>
                                 )}
                                 <Button
-                                    disabled={smallCache || Boolean(duplicateWarning) || Boolean(unplottableMsg)}
+                                    disabled={(!isProfileTable && smallCache) || (!isProfileTable && Boolean(duplicateWarning)) || Boolean(unplottableMsg)}
                                     variant={'pink'}
                                     className="w-full cursor-pointer shadow-sm"
                                     onClick={handlePlot}
                                 >
-                                    {t.plot}
+                                    {isProfileTable ? (isZh ? '打开剖面视图' : 'Open Profile Viewer') : t.plot}
                                 </Button>
                             </>
                         );

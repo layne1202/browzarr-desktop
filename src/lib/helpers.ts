@@ -63,22 +63,32 @@ export function parseTimeUnit(units: string | undefined): [number, number] {
     // Handle singular/plural variations (e.g., "second" vs "seconds")
     const singularUnit = normalizedUnit.endsWith('s') ? normalizedUnit.slice(0, -1) : normalizedUnit;
     const effectiveUnit = unitToMilliseconds[normalizedUnit] !== undefined ? normalizedUnit : singularUnit;
-    let baseDate;
-    if (/^0{1,4}-0?1-0?1\b/.test(referenceDate.trim())) {
+    if (!(effectiveUnit in unitToMilliseconds)) {
+      throw new Error(`Unsupported time unit: "${units}". Supported units: ${Object.keys(unitToMilliseconds).join(', ')}`);
+    }
+    const refTrim = referenceDate.trim();
+    if (/^0{1,4}-0?1-0?1\b/.test(refTrim)) {
       // MATLAB datenum epoch (days since 0000-1-1); avoid Date.UTC(1) -> 1901 JS quirk
       const epoch1 = new Date(0);
       epoch1.setUTCFullYear(1, 0, 1);
       epoch1.setUTCHours(0, 0, 0, 0);
       return [unitToMilliseconds[effectiveUnit], epoch1.getTime() - 366 * 24 * 60 * 60 * 1000];
     }
-    if (referenceDate.length <= 10){
-      const [year, month, day] = referenceDate.split('-');
-      baseDate = new Date(Date.UTC(parseInt(year),parseInt(month)-1,parseInt(day)))
+    const dtMatch = /^(\d{1,4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{1,2})(?::(\d{1,2}(?:\.\d+)?))?)?/.exec(refTrim);
+    let baseDate: Date;
+    if (dtMatch) {
+      const y = parseInt(dtMatch[1], 10);
+      const mo = parseInt(dtMatch[2], 10) - 1;
+      const d = parseInt(dtMatch[3], 10);
+      const h = parseInt(dtMatch[4] ?? '0', 10);
+      const mi = parseInt(dtMatch[5] ?? '0', 10);
+      const sec = parseFloat(dtMatch[6] ?? '0');
+      baseDate = new Date(0);
+      baseDate.setUTCFullYear(y, mo, d);
+      baseDate.setUTCHours(h, mi, Math.floor(sec), Math.round((sec % 1) * 1000));
     } else {
-     baseDate = referenceDate ? new Date(referenceDate) : new Date();
-    }
-    if (!(effectiveUnit in unitToMilliseconds)) {
-      throw new Error(`Unsupported time unit: "${units}". Supported units: ${Object.keys(unitToMilliseconds).join(', ')}`);
+      const hasTz = /[zZ]|[+-]\d{2}:?\d{2}$/.test(refTrim);
+      baseDate = refTrim ? new Date(hasTz ? refTrim : `${refTrim}Z`) : new Date();
     }
     return [unitToMilliseconds[effectiveUnit], baseDate.getTime()];
 }
@@ -172,6 +182,8 @@ export function getUnitAxis(vec: THREE.Vector3) { //Takes the normal of a cube i
 export { ArrayMinMax, coarsen3DArray, calculateStrides } from './arrayMath';
 
 export function linspace(start: number, stop: number, num: number): number[] {
+    if (num <= 0) return [];
+    if (num === 1) return [start];
     const step = (stop - start) / (num - 1);
     return Array.from({ length: num }, (_, i) => start + step * i);
   }
@@ -254,6 +266,7 @@ export function GetCurrentArray(overrideStore?: string, overrideVariable?: strin
   }
   else{
     const typedArray = new Float16Array(arraySize)
+    typedArray.fill(NaN)
     const [xStartIdx, xEndIdx] = currentChunks.x
     const [yStartIdx, yEndIdx] = currentChunks.y
     const [zStartIdx, zEndIdx] = currentChunks.z
@@ -318,7 +331,9 @@ export function deg2rad(deg: number){
 
 export function normalize(val: number | null | undefined, min:number, max:number){
   if (!val && val !=0) return undefined;
-  return (val-min)/(max-min)
+  const span = max - min;
+  if (span === 0 || !Number.isFinite(span)) return 0;
+  return (val-min)/span
 }
 
 export function denormalize(  norm: number | null | undefined,  min: number,  max: number) {
@@ -341,6 +356,7 @@ export function coarsenFlatArray(
 export const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 
 export function findClosest(arr: ArrayLike<number | bigint>, target:number): [number | bigint, number] {
+  if (!arr || arr.length === 0) return [NaN, -1];
   let closest = arr[0];
   let minDiff = Math.abs(target - Number(closest));
   let idx = 0;

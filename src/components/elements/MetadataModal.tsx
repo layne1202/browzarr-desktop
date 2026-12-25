@@ -243,7 +243,7 @@ export const MetadataModal = () => {
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[200] flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
       onClick={() => setShowMetaModal(false)}
     >
       <div

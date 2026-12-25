@@ -85,6 +85,20 @@ function fractionalCoordIndex(arr: ArrayLike<number>, value: number, wrap360 = f
   const span = hiBound - loBound;
   const dx = span / Math.max(n - 1, 1);
 
+  // Detect antimeridian-wrapping arrays (e.g. [0.5..179.5, -179.5..-0.5]) where binary search fails
+  if (wrap360 && n >= 20 && first >= 0 && last < 0) {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < n; i++) {
+      const d = Math.abs((((value - arr[i] + 540) % 360) + 360) % 360 - 180);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
   let v = value;
   if (wrap360 && span >= 350) {
     const base = loBound - dx * 0.5;

@@ -30,7 +30,7 @@ export const FeedbackModal: React.FC = () => {
 
   if (!open || typeof document === "undefined") return null;
 
-  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.10.6";
+  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.10.8";
   const bridge = (window as any).browzarrDesktop;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -92,24 +92,13 @@ export const FeedbackModal: React.FC = () => {
         </div>
 
         {status === "saved" ? (
-          <div className="py-6 text-center space-y-3">
-            <CheckCircle2 className="size-9 text-emerald-400 mx-auto" />
+          <div className="py-7 text-center space-y-3">
+            <CheckCircle2 className="size-10 text-emerald-400 mx-auto" />
             <p className="text-sm font-medium">
-              {zh
-                ? "已记录您的反馈，将在每周六中午 12:00 汇总发送。"
-                : "Feedback saved to local queue for the weekly Saturday 12:00 digest."}
+              {zh ? "感谢您的反馈！" : "Thank you for your feedback!"}
             </p>
-            <div className="flex justify-center gap-2 pt-1">
-              <a
-                href={ghIssueUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 h-8 px-3 rounded-lg border border-border bg-muted/40 hover:bg-muted text-xs font-medium transition-colors"
-              >
-                <ExternalLink className="size-3.5" />
-                {zh ? "同步提交到 GitHub Issue" : "Also open GitHub Issue"}
-              </a>
-              <Button size="sm" variant="default" className="cursor-pointer" onClick={() => setOpen(false)}>
+            <div className="flex justify-center pt-1">
+              <Button size="sm" variant="default" className="cursor-pointer px-5" onClick={() => setOpen(false)}>
                 {zh ? "完成" : "Done"}
               </Button>
             </div>

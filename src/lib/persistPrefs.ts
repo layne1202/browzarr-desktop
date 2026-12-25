@@ -214,9 +214,48 @@ export function initPersistedPrefs() {
     }
   }
 
-  // Subscribe to store updates (debounced write)
-  usePlotStore.subscribe(() => scheduleSave());
-  useColormapStore.subscribe(() => scheduleSave());
+  // Subscribe to store updates (debounced write, filtered strictly to persisted fields)
+  usePlotStore.subscribe((state, prev) => {
+    if (
+      state.plotType !== prev.plotType ||
+      state.useOrtho !== prev.useOrtho ||
+      state.nanColor !== prev.nanColor ||
+      state.nanTransparency !== prev.nanTransparency ||
+      state.showBorders !== prev.showBorders ||
+      state.showCoastlines !== prev.showCoastlines ||
+      state.showLakes !== prev.showLakes ||
+      state.showRivers !== prev.showRivers ||
+      state.borderColor !== prev.borderColor ||
+      state.borderWidth !== prev.borderWidth ||
+      state.interpPixels !== prev.interpPixels ||
+      state.smoothSeam180 !== prev.smoothSeam180 ||
+      state.smoothSeamWidthDeg !== prev.smoothSeamWidthDeg ||
+      state.maskValue !== prev.maskValue ||
+      state.transparency !== prev.transparency ||
+      state.revTransparency !== prev.revTransparency ||
+      state.vOpacityMode !== prev.vOpacityMode ||
+      state.volumeNanVisible !== prev.volumeNanVisible ||
+      state.depthInterpMode !== prev.depthInterpMode ||
+      state.centralLon !== prev.centralLon
+    ) {
+      scheduleSave();
+    }
+  });
+  useColormapStore.subscribe((state, prev) => {
+    if (
+      state.colormapName !== prev.colormapName ||
+      state.flipColormap !== prev.flipColormap ||
+      state.discreteLevels !== prev.discreteLevels ||
+      state.extendArrows !== prev.extendArrows ||
+      state.bottomLeft !== prev.bottomLeft ||
+      state.topLeft !== prev.topLeft ||
+      state.bottomRight !== prev.bottomRight ||
+      state.resolution !== prev.resolution ||
+      state.mixMode !== prev.mixMode
+    ) {
+      scheduleSave();
+    }
+  });
   useGlobalStore.subscribe((state, prev) => {
     if (state.clampExtremes !== prev.clampExtremes) scheduleSave();
   });

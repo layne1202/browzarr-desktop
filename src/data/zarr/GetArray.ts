@@ -19,10 +19,10 @@ export async function GetArray(varOveride?: string) {
     const rank = shape.length;
     const pool = getPool();
 
-    // Explicit mappings first (-1 if unmapped/NaN), then fill gaps with
+    // Explicit mappings first (-1 if unmapped/NaN/out-of-bounds), then fill gaps with
     // the remaining dims from last to first, in x, y, z order.
     const mapped = [axisMapping.x, axisMapping.y, axisMapping.z]
-        .map(v => (Number.isInteger(v) && v >= 0 ? v : -1));
+        .map(v => (Number.isInteger(v) && v >= 0 && v < rank ? v : -1));
     const free = Array.from({ length: rank }, (_, i) => rank - 1 - i)
         .filter(i => !mapped.includes(i));
     const [xDimIndex, yDimIndex, zDimIndex] = mapped.map(m => (m >= 0 ? m : free.shift() ?? -1));
@@ -149,16 +149,21 @@ export async function GetArray(varOveride?: string) {
         .map(async ([id, f]) => {
             const cacheName = `${cacheBase}_chunk_${id}`;
             const chunk = cache.get(cacheName);
-            const {data, compressed} = chunk
-            const { array } = await pool.dispatch('rescaler', { array: data, delta: maxScaling - (f ?? 0), compressed }, [data.buffer]);
+            if (!chunk) return;
+            const {data, compressed} = chunk;
+            const copy = data.slice();
+            const { array } = await pool.dispatch('rescaler', { array: copy, delta: maxScaling - (f ?? 0), compressed }, [copy.buffer]);
             cache.set(cacheName, { ...chunk, data: array, scaling: maxScaling });
         }));
     const scalingFactor = maxScaling !== 0 ? maxScaling : undefined;
-    const maxVal = maxVals.reduce((a, b) => Math.max(a, b), -Infinity); 
-    const minVal = minVals.reduce((a, b) => Math.min(a, b), Infinity);
+    const rawMax = maxVals.reduce((a, b) => Math.max(a, b), -Infinity); 
+    const rawMin = minVals.reduce((a, b) => Math.min(a, b), Infinity);
     const scale = Math.pow(10, -maxScaling);
+    const minScaled = rawMin * scale;
+    const maxScaled = rawMax * scale;
+    const validScale = Number.isFinite(minScaled) && Number.isFinite(maxScaled);
     return { shape: outputShape, indices: hasZ ? [zDimIndex, yDimIndex, xDimIndex] : [yDimIndex, xDimIndex], 
-        dtype, scalingFactor, valueScale: { minVal: minVal * scale, maxVal: maxVal * scale } };
+        dtype, scalingFactor, valueScale: validScale ? { minVal: minScaled, maxVal: maxScaled } : { minVal: 0, maxVal: 1 } };
 }
 
 // Track in-flight background prefetches so rapid ticks never duplicate HTTP/HDF5 reads
@@ -187,7 +192,7 @@ export async function prefetchMultiFileSlice(dimIdx: number, targetStep: number,
     if (dimIdx < 0 || dimIdx >= rank || targetStep < 0 || targetStep >= shape[dimIdx]) return;
 
     const mapped = [axisMapping.x, axisMapping.y, axisMapping.z]
-        .map(v => (Number.isInteger(v) && v >= 0 ? v : -1));
+        .map(v => (Number.isInteger(v) && v >= 0 && v < rank ? v : -1));
     const free = Array.from({ length: rank }, (_, i) => rank - 1 - i)
         .filter(i => !mapped.includes(i));
     const [xDimIndex, yDimIndex, zDimIndex] = mapped.map(m => (m >= 0 ? m : free.shift() ?? -1));
@@ -275,7 +280,8 @@ export async function prefetchMultiFileSlice(dimIdx: number, targetStep: number,
                 const chunk = cache.get(cacheName);
                 if (!chunk) return;
                 const { data, compressed } = chunk;
-                const { array } = await pool.dispatch('rescaler', { array: data, delta: maxScaling - (f ?? 0), compressed }, [data.buffer]);
+                const copy = data.slice();
+                const { array } = await pool.dispatch('rescaler', { array: copy, delta: maxScaling - (f ?? 0), compressed }, [copy.buffer]);
                 cache.set(cacheName, { ...chunk, data: array, scaling: maxScaling });
             }));
     } catch {

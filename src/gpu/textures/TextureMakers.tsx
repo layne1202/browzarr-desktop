@@ -89,15 +89,15 @@ export function CreateTexture(shape: number[], data?: Uint8Array | Uint16Array, 
 }
 
 export function createDataTexture(){
-  const { dataShape, bivariate, valueScales, setMainTextures} = useGlobalStore.getState();
+  const { dataShape, bivariate, valueScales, useF16Textures, setMainTextures} = useGlobalStore.getState();
   if (bivariate){
-    storeBivariate(valueScales);
+    storeBivariate(valueScales, useF16Textures);
   }
   else{
     const dataArray = GetCurrentArray();
-    StoreData(dataArray, valueScales[0]);
+    StoreData(dataArray, valueScales[0], useF16Textures);
   }
-  const textures = CreateTexture(dataShape);
+  const textures = CreateTexture(dataShape, undefined, useF16Textures);
   setMainTextures(textures);
 }
 

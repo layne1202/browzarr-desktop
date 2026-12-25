@@ -105,15 +105,34 @@ export function NCFetcher() {
                 }
             }
 
+            const firstNum = (v: unknown): number | undefined => {
+                const rawVal = Array.isArray(v) ? v[0] : v;
+                const n = Number(rawVal);
+                return Number.isFinite(n) ? n : undefined;
+            };
+
             let fillValue = NaN;
-            if ("missing_value" in atts) fillValue = !Number.isNaN(atts["missing_value"][0]) ? atts["missing_value"][0] : fillValue;
-            if ("_FillValue" in atts) fillValue = !Number.isNaN(atts["_FillValue"][0]) ? atts["_FillValue"][0] : fillValue;
+            if (atts && "missing_value" in atts) {
+                const mv = firstNum(atts["missing_value"]);
+                if (mv !== undefined) fillValue = mv;
+            }
+            if (atts && "_FillValue" in atts) {
+                const fv = firstNum(atts["_FillValue"]);
+                if (fv !== undefined) fillValue = fv;
+            }
 
             let validRange: { min: number; max: number } | undefined;
-            if ("valid_min" in atts && "valid_max" in atts) validRange = { min: atts["valid_min"][0], max: atts["valid_max"][0] };
+            if (atts && "valid_min" in atts && "valid_max" in atts) {
+                const vmin = firstNum(atts["valid_min"]);
+                const vmax = firstNum(atts["valid_max"]);
+                if (vmin !== undefined && vmax !== undefined) validRange = { min: vmin, max: vmax };
+            }
 
             let preScaling: number | undefined;
-            if ("scale_factor" in atts && atts["scale_factor"][0] !== 1) preScaling = atts["scale_factor"][0];
+            if (atts && "scale_factor" in atts) {
+                const sf = firstNum(atts["scale_factor"]);
+                if (sf !== undefined && sf !== 1) preScaling = sf;
+            }
 
             return { shape, chunkShape, fillValue, validRange, preScaling, dtype: varInfo.dtype };
         },

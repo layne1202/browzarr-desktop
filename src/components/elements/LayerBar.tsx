@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/shallow";
 import { ChevronLeft, ChevronRight, Clock, Layers, Pause, Play, Files, Settings2 } from "lucide-react";
-import { invalidate } from "@react-three/fiber";
+import { safeInvalidate as invalidate } from "@/lib/safeInvalidate";
 import { Slider } from "@/components/ui";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useGlobalStore } from "@/stores/GlobalStore";
@@ -66,7 +66,7 @@ export const LayerBar: React.FC = () => {
       }))
     );
 
-  const { plotType, animProg, zSlice, coarsen, kernel, animate, activeFilePaths, multiFileInfo, setAnimProg, setAnimate } =
+  const { plotType, animProg, zSlice, coarsen, kernel, animate, activeFilePaths, multiFileInfo, sparseInfo, sparseViewMode, setAnimProg, setAnimate } =
     usePlotStore(
       useShallow((s) => ({
         plotType: s.plotType,
@@ -77,6 +77,8 @@ export const LayerBar: React.FC = () => {
         animate: s.animate,
         activeFilePaths: s.activeFilePaths,
         multiFileInfo: s.multiFileInfo,
+        sparseInfo: s.sparseInfo,
+        sparseViewMode: s.sparseViewMode,
         setAnimProg: s.setAnimProg,
         setAnimate: s.setAnimate,
       }))
@@ -119,6 +121,7 @@ export const LayerBar: React.FC = () => {
   const loadedZCount = dataShape.length >= 3 ? dataShape[0] : 1;
   const hasZLayers =
     plotType !== "volume" &&
+    sparseViewMode !== "composite" &&
     dataShape.length >= 3 &&
     loadedZCount > 1 &&
     zValues.length > 1;
@@ -286,10 +289,69 @@ export const LayerBar: React.FC = () => {
   const zLabel = formatStepLabel(zValues[curZIdx], zDimUnit, isZTime, isZDepth, curZIdx);
   const zKindText = isZTime ? (zh ? "时间" : "Time") : isZDepth ? (zh ? "深度" : "Depth") : zDimName || (zh ? "层" : "Layer");
 
+  const showCoverageStrip =
+    hasZLayers &&
+    Boolean(sparseInfo) &&
+    sparseInfo!.validCounts.length > 4 &&
+    sparseInfo!.validCounts.length === zValues.length;
+  const maxCov = showCoverageStrip
+    ? Math.max(1, ...sparseInfo!.validCounts)
+    : 1;
+
   return (
     <div
-      className="fixed bottom-[56px] left-1/2 -translate-x-1/2 z-[56] flex items-center gap-2.5 max-w-[calc(100vw-240px)] rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-2xl px-3 py-1.5 text-[11px] text-popover-foreground shadow-[0_8px_24px_var(--glass-shadow)] select-none transition-all duration-200"
+      className="fixed bottom-[56px] left-1/2 -translate-x-1/2 z-[56] flex flex-col items-center gap-1 max-w-[calc(100vw-240px)] select-none"
       onClick={(e) => e.stopPropagation()}
+    >
+      {/* Mini observation coverage sparkline for sparse datasets (e.g. SOCATv2025 660 months) */}
+      {showCoverageStrip && (
+        <div
+          className="flex items-end gap-px h-[18px] w-[min(420px,62vw)] px-2 py-0.5 rounded-t-xl rounded-b-sm border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-xl cursor-pointer shadow-sm"
+          title={zh ? `观测覆盖率时间条（共 ${sparseInfo!.emptyCount} 个空月；点击任意位置跳转）` : `Observation coverage (${sparseInfo!.emptyCount} empty slices; click to jump)`}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+            setAnimate(false);
+            setZIdx(Math.round(frac * maxZIdx));
+          }}
+        >
+          {(() => {
+            const counts = sparseInfo!.validCounts;
+            const n = counts.length;
+            const bins = Math.min(n, 132);
+            return Array.from({ length: bins }, (_, bi) => {
+              const i0 = Math.floor((bi * n) / bins);
+              const i1 = Math.max(i0 + 1, Math.floor(((bi + 1) * n) / bins));
+              let best = 0;
+              let hasCur = false;
+              let hasPeak = false;
+              for (let k = i0; k < i1; k++) {
+                if (counts[k] > best) best = counts[k];
+                if (k === curZIdx) hasCur = true;
+                if (k === sparseInfo!.peakIdx) hasPeak = true;
+              }
+              const hPct = best > 0 ? Math.max(18, Math.round((best / maxCov) * 100)) : 0;
+              return (
+                <div
+                  key={bi}
+                  className={`flex-1 rounded-[1px] transition-colors ${
+                    hasCur
+                      ? "bg-slate-900 dark:bg-white"
+                      : best === 0
+                        ? "bg-rose-500/20 h-[2px]"
+                        : hasPeak
+                          ? "bg-amber-400/90"
+                          : "bg-sky-400/75"
+                  }`}
+                  style={best > 0 || hasCur ? { height: `${Math.max(hasCur ? 100 : hPct, 18)}%` } : undefined}
+                />
+              );
+            });
+          })()}
+        </div>
+      )}
+    <div
+      className="flex items-center gap-2.5 max-w-full rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-2xl px-3 py-1.5 text-[11px] text-popover-foreground shadow-[0_8px_24px_var(--glass-shadow)] transition-all duration-200"
     >
       {/* Active GPU Z-layer scrubber (instant 60 FPS on Flat & Sphere) */}
       {hasZLayers && (
@@ -373,11 +435,11 @@ export const LayerBar: React.FC = () => {
               }
             >
               {showMultiBadge && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-mono tabular-nums font-medium text-sky-400 whitespace-nowrap">
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-mono tabular-nums font-medium text-sky-700 dark:text-sky-400 whitespace-nowrap">
                   <Files className="size-3" />
                   {fileCountDisp}
                   {skippedCount > 0 && (
-                    <span className="text-amber-400">-{skippedCount}</span>
+                    <span className="text-amber-700 dark:text-amber-400">-{skippedCount}</span>
                   )}
                 </span>
               )}
@@ -489,6 +551,7 @@ export const LayerBar: React.FC = () => {
           </div>
         </PopoverContent>
       </Popover>
+    </div>
     </div>
   );
 };

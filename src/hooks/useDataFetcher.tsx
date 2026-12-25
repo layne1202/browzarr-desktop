@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { useGlobalStore } from '@/stores/GlobalStore';
 import { usePlotStore } from '@/stores/PlotStore';
 import { useZarrStore } from '@/stores/ZarrStore';
 import { useShallow } from 'zustand/shallow';
-import { GetDimInfo } from '@/lib/helpers';
+import { GetDimInfo, GetCurrentArray } from '@/lib/helpers';
 import { GetAttributes } from '@/data/zarr/ZarrLoaderLRU';
 import { GetArray } from '@/data/zarr/GetArray';
 import { handleIrregularGrid, reproject } from '@/gpu/textures/ProjectionTexture';
@@ -13,18 +13,20 @@ import { createDataTexture } from '@/gpu/textures/TextureMakers';
 import { useAnalysisStore } from '@/stores/AnalysisStore';
 import { getRasterData } from '@/data/zarr/GTGetters';
 import { detectGeographicAxisMapping } from '@/lib/axisOrientation';
+import { analyzeSparseCoverage, consumeSavedSparseSlice } from '@/lib/sparseComposite';
+import { IDENTITY_CONVERSION } from '@/lib/unitConversion';
 
 export const useDataFetcher = () => {
-    const { variable, bivariate, variable2, mainTextures, setUnits, setIsFlat, setUseF16Textures, setValueScales,
+    const { variable, bivariate, variable2, setUnits, setIsFlat, setUseF16Textures, setValueScales,
     setShape, setDataShape, setFlipY, setMainTextures, setMetadata, setPlotOn, setStatus, setScalingFactors} = useGlobalStore(
     useShallow(s => ({
-        variable: s.variable, bivariate: s.bivariate, variable2: s.variable2, mainTextures: s.mainTextures,
+        variable: s.variable, bivariate: s.bivariate, variable2: s.variable2,
         setUnits: s.setUnits, setIsFlat: s.setIsFlat, setUseF16Textures: s.setUseF16Textures, setValueScales: s.setValueScales,
         setShape: s.setShape, setDataShape: s.setDataShape, setFlipY: s.setFlipY, setMainTextures: s.setMainTextures,
         setMetadata: s.setMetadata, setPlotOn: s.setPlotOn, setStatus: s.setStatus, setScalingFactors: s.setScalingFactors
     })))
-    const {plotType, preProject, setPlotType} = usePlotStore(useShallow(s => ({
-        plotType: s.plotType, preProject: s.preProject, setPlotType: s.setPlotType
+    const {preProject, setPlotType} = usePlotStore(useShallow(s => ({
+        preProject: s.preProject, setPlotType: s.setPlotType
     })))
     const {reFetch, silentReFetchNonce, useGT} = useZarrStore(useShallow(s => ({
         reFetch: s.reFetch, silentReFetchNonce: s.silentReFetchNonce, useGT: s.useGT
@@ -33,6 +35,8 @@ export const useDataFetcher = () => {
     //---- Local State ----//
     const [show, setShow] = useState<boolean>(false);
     const [stableMetadata, setStableMetadata] = useState<Record<string, any>>({});
+    const prevVarRef = useRef<string | undefined>(undefined);
+    const silentReqIdRef = useRef(0);
     const arrayGetter = useGT ? getRasterData : GetArray
     useEffect(() => {
         if (variable) {
@@ -41,22 +45,31 @@ export const useDataFetcher = () => {
             setShow(false);
             setUseF16Textures(false);
             // Keep URL-provided crs through the reset when preprojecting
-            const {nativeCRS: urlNativeCRS, destCRS: urlDestCRS} = usePlotStore.getState();
-            usePlotStore.setState({nativeCRS:undefined, destCRS:undefined})
+            const {nativeCRS: urlNativeCRS, destCRS: urlDestCRS, sparseViewMode: prevSparseMode} = usePlotStore.getState();
+            const isVarSwitch = prevVarRef.current !== undefined && prevVarRef.current !== variable;
+            prevVarRef.current = variable;
+            if (prevSparseMode === 'composite' || isVarSwitch) {
+                if (prevSparseMode === 'composite') consumeSavedSparseSlice();
+                useAnalysisStore.setState({ analysisMode: false, analysisArray: new Uint8Array(1), analysisDim: null, analysisInfo: undefined });
+            }
+            usePlotStore.setState({
+                nativeCRS: undefined,
+                destCRS: undefined,
+                sparseViewMode: 'slice',
+                ...(isVarSwitch ? {
+                    temporalMode: 'raw' as const,
+                    temporalSigMask: null,
+                    origFieldMeta: null,
+                    diffMeta: null,
+                    selectedBasinId: 0,
+                    unitConversion: IDENTITY_CONVERSION,
+                } : {}),
+            });
             useGlobalStore.setState({remapTexture: undefined, remapBorders:undefined, });
             // ---- FETCH DATA ---- //
             try {
-                //---- Texture Cleanup ----//
-                if (mainTextures) {
-                    const oldTextures = mainTextures;
-                    setTimeout(() => {
-                        oldTextures.forEach((tex) => {
-                            tex.dispose();
-                            if (tex.source) (tex.source as any).data = null;
-                        });
-                    }, 0);
-                    setMainTextures(undefined);
-                }
+                //---- Texture Cleanup (deferred safely inside GlobalStore.setMainTextures) ----//
+                setMainTextures(undefined);
                 //----- TimeSeries Cleanup ----//
                 useGlobalStore.setState({timeSeries:{}, dimCoords:{}})
                 //---- Fetch DimInfo FIRST so non-standard (lon, lat) ordering sets axisMapping before GetArray ----//
@@ -100,11 +113,13 @@ export const useDataFetcher = () => {
                         const valueScales: {minVal: number, maxVal:number}[] = [];
                         if (bivariate) promises.push(arrayGetter(variable2).then(
                             result => {
+                                if (cancelled) return;
                                 scalingFactors[1] = result.scalingFactor ?? 0;
                                 valueScales[1] = result.valueScale;
                             }
                         ));
                         promises.push(arrayGetter().then((result) => {
+                            if (cancelled) return;
                             setDataShape(result.shape);
                             const shape = result.shape.filter((val) => val != 1);
                             const activeIndices = result.indices.filter((_, idx) => result.shape[idx] != 1);
@@ -113,26 +128,29 @@ export const useDataFetcher = () => {
                             valueScales[0] = result.valueScale;
                             useAnalysisStore.setState({originalScalingFactor: result.scalingFactor});
                             const shapeLength = shape.length;
+                            const curPlotType = usePlotStore.getState().plotType;
                             if (shapeLength === 2) {
                                 setIsFlat(true);
-                                if (!["flat", "sphere"].includes(plotType)) {
+                                if (!["flat", "sphere"].includes(curPlotType)) {
                                     setPlotType("flat");
                                 }
                             } else {
                                 setIsFlat(false);
                             }
-                            const aspectRatio = shape[shapeLength - 2] / shape[shapeLength - 1];
-                            const timeRatio = shape[shapeLength - 3] / shape[shapeLength - 1];
-                            setShape(new THREE.Vector3(2, aspectRatio * 2, Math.max(timeRatio, 2)));
+                            const aspectRatio = shape[shapeLength - 2] / Math.max(1, shape[shapeLength - 1]);
+                            const timeRatio = shapeLength >= 3 ? shape[shapeLength - 3] / Math.max(1, shape[shapeLength - 1]) : 1;
+                            setShape(new THREE.Vector3(2, (Number.isFinite(aspectRatio) ? aspectRatio : 1) * 2, Math.max(Number.isFinite(timeRatio) ? timeRatio : 1, 2)));
                         }));
 
                         const units: string[] = [];
                         promises.push(GetAttributes(variable).then((result) => {
+                            if (cancelled) return;
                             setMetadata(result);
                             setStableMetadata(result);
                             units[0] = result.units;
                         }));
                         if (bivariate) promises.push(GetAttributes(variable2).then((result) => {
+                            if (cancelled) return;
                             units[1] = result.units;
                         }));
 
@@ -140,7 +158,59 @@ export const useDataFetcher = () => {
                         if (cancelled) return;
                         try {
                             await parseExtent();
-                        } catch {}
+                        } catch (extentErr) {
+                            console.warn("parseExtent failed:", extentErr);
+                        }
+                        if (cancelled) return;
+                        // Detect sparse gridded observations (e.g. SOCATv2025 ship tracks 0.4–3%, 95 empty months incl. t=0;
+                        // daily ESA_CCI_SM swaths ~1–2%) and configure optimal Flat Map + auto-jump to peak coverage month
+                        // + robust P2–P98 color scale when coastal outliers compress ocean gradients.
+                        try {
+                            const curArr = GetCurrentArray();
+                            const curShape = useGlobalStore.getState().dataShape;
+                            const isBC = useGlobalStore.getState().borderCompatible;
+                            const isSOCATLike = /socat|tracks?_gridded/i.test(`${useGlobalStore.getState().initStore} ${variable}`);
+                            const info = (curArr && curArr.length > 0 && isBC && curShape.length >= 2)
+                                ? analyzeSparseCoverage(curArr, curShape, isSOCATLike)
+                                : null;
+                            if (info && info.isSparse) {
+                                const shouldJump = info.nz > 1 && info.validCounts[0] === 0 && info.validCounts[info.peakIdx] > 0;
+                                const nextAnimProg = shouldJump ? info.peakIdx / Math.max(1, info.nz - 1) : 0;
+                                const curIdx = shouldJump ? info.peakIdx : 0;
+                                const curValid = info.validCounts[curIdx] ?? 0;
+                                usePlotStore.setState({
+                                    plotType: 'flat',
+                                    useOrtho: true,
+                                    showCoastlines: true,
+                                    sparseBoost: true,
+                                    sparseViewMode: 'slice',
+                                    ...(shouldJump ? { animProg: nextAnimProg } : {}),
+                                    sparseInfo: {
+                                        validPct: Math.round((curValid / info.sliceTotal) * 10000) / 100,
+                                        medianValidPct: Math.round(info.medianValidPct * 100) / 100,
+                                        totalCount: info.sliceTotal,
+                                        validCount: curValid,
+                                        validCounts: info.validCounts,
+                                        peakIdx: info.peakIdx,
+                                        firstValidIdx: info.firstValidIdx,
+                                        emptyCount: info.emptyCount,
+                                        everValidPct: Math.round(info.everValidPct * 100) / 100,
+                                        everValidCount: info.everValidCount,
+                                        autoSwitched: true,
+                                        autoJumped: shouldJump,
+                                    },
+                                });
+                                if (info.hasExtremeOutliers && valueScales[0]) {
+                                    valueScales[0] = { minVal: info.p2, maxVal: info.p98 };
+                                }
+                            } else {
+                                usePlotStore.setState({ sparseInfo: null, sparseViewMode: 'slice', sparseBoost: false });
+                            }
+                        } catch (sparseErr) {
+                            console.warn("Sparse coverage detection failed:", sparseErr);
+                            usePlotStore.setState({ sparseInfo: null, sparseViewMode: 'slice', sparseBoost: false });
+                        }
+                        if (cancelled) return;
                         setValueScales(valueScales);
                         createDataTexture();
                         if (preProject) {
@@ -169,10 +239,12 @@ export const useDataFetcher = () => {
                 })();
                 return () => { cancelled = true; };
             } catch (error) {
+                console.warn("useDataFetcher reset error:", error);
                 setStatus(null);
                 return;
             }
         } else {
+            prevVarRef.current = undefined;
             setMetadata(null);
         }
     }, [reFetch]);
@@ -183,11 +255,12 @@ export const useDataFetcher = () => {
     useEffect(() => {
         if (silentReFetchNonce === 0 || !variable) return;
         let cancelled = false;
+        const reqId = ++silentReqIdRef.current;
         useZarrStore.getState().setIsSilentFetching(true);
         (async () => {
             try {
                 const res = await arrayGetter();
-                if (cancelled) return;
+                if (cancelled || reqId !== silentReqIdRef.current) return;
                 if (res.scalingFactor !== undefined) {
                     const prevSf = useGlobalStore.getState().scalingFactors;
                     const nextSf = [...prevSf];
@@ -202,28 +275,19 @@ export const useDataFetcher = () => {
                 setDataShape(res.shape);
                 createDataTexture();
             } catch (err) {
-                if (!cancelled) console.error("Silent multi-file step fetch failed:", err);
+                if (!cancelled && reqId === silentReqIdRef.current) {
+                    console.error("Silent multi-file step fetch failed:", err);
+                }
             } finally {
-                if (!cancelled) useZarrStore.getState().setIsSilentFetching(false);
+                if (reqId === silentReqIdRef.current) {
+                    useZarrStore.getState().setIsSilentFetching(false);
+                }
             }
         })();
         return () => {
             cancelled = true;
-            useZarrStore.getState().setIsSilentFetching(false);
         };
     }, [silentReFetchNonce]);
-
-  useEffect(() => {
-    // This cleanup function will run when the `textures` state is about to change,
-    // or when the component unmounts.
-    return () => {
-      if (mainTextures) {
-        mainTextures.forEach(tex => {
-          tex.dispose();
-        });
-      }
-    };
-  }, [mainTextures]);
 
     return { show, stableMetadata };
 };

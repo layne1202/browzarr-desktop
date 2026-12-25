@@ -70,11 +70,8 @@ const sphereColor = Fn( () => {
         If( inUnitSquare( sampleCoord ), () => {
             const mappedValid = float(1.0).toVar('mappedValid');
             If(u.reproject, ()=>{
-                // Look up exact non-uniform/irregular (lon, lat) -> data texel UV using true geographic coords
+                // Look up exact non-uniform/irregular (lon, lat) -> data texel UV using canonical [-180, 180] mask coords
                 const gUV = h.giveMaskUV(aPosition).toVar('gUV');
-                If(u.is360, () => {
-                    gUV.x.assign(fract(gUV.x.add(0.5)));
-                });
                 const remapped = texture(u.remapTexture, gUV).toVar('remappedUV');
                 sampleCoord.xy.assign(remapped.xy);
                 mappedValid.assign(remapped.z);
@@ -104,9 +101,6 @@ const sphereVertex = Fn(() =>{
         const normal = normalize( positionGeometry );
         If(u.reproject, () => {
             const gUV = h.giveMaskUV(positionGeometry).toVar('gvUV');
-            If(u.is360, () => {
-                gUV.x.assign(fract(gUV.x.add(0.5)));
-            });
             sampleCoord.xy.assign(texture(u.remapTexture, gUV).xy);
         });
         const {localCoord, textureIdx} = h.getLocalCoord(sampleCoord.xy)

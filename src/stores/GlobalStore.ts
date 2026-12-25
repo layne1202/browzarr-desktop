@@ -216,7 +216,25 @@ const createStore = () => create<StoreState>((set, get) => ({
   setScalingFactors: (scalingFactors) => set({ scalingFactors }),
   setClampExtremes: (clampExtremes) => set({ clampExtremes }),
   setUseF16Textures: (useF16Textures) => set({ useF16Textures }),
-  setMainTextures: (mainTextures) => set({ mainTextures }),
+  setMainTextures: (mainTextures) => {
+    const prev = get().mainTextures;
+    set({ mainTextures });
+    if (prev && prev !== mainTextures) {
+      const nextSet = new Set<THREE.Texture>(mainTextures ?? []);
+      const toDispose = prev.filter((tex) => tex && !nextSet.has(tex));
+      if (toDispose.length > 0) {
+        setTimeout(() => {
+          toDispose.forEach((tex) => {
+            try {
+              tex.dispose();
+            } catch {
+              // Ignore already-disposed textures
+            }
+          });
+        }, 50);
+      }
+    }
+  },
   setIsWebGPU: (isWebGPU) => set({ isWebGPU }),
   transferFunc: (x: number) => x
 }));

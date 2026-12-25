@@ -3,6 +3,8 @@ import { computeSphereFocus, lonLatToSphereDir } from "@/data/geo/projectionPres
 import { decodeCFTime } from "@/lib/oceanAnalytics";
 import { parseTimeUnit } from "@/lib/helpers";
 import { OCEAN_BASINS, applyBasinMaskToArray, getBasinMaskTexture } from "@/lib/oceanBasins";
+import { detectVolumeAxisLayout } from "@/lib/axisOrientation";
+import { analyzeSparseCoverage, computeSparseComposite, findAdjacentValidSlice } from "@/lib/sparseComposite";
 
 describe("Smart Regional Sphere Focus (computeSphereFocus)", () => {
   const fullDist = 3.67;
@@ -164,5 +166,34 @@ describe("ocean basin mask & GPU texture", () => {
       expect(Number.isNaN(indian[s * 4 + 2])).toBe(true);
       expect(indian[s * 4 + 3]).toBe(42);
     }
+  });
+
+  it("recognizes SOCAT tmnth time axis and detects non-standard vertical/time names", () => {
+    expect(detectVolumeAxisLayout("tmnth", "days since 1970-01-01")).toBe("time");
+    expect(detectVolumeAxisLayout("time_centered", "seconds since 1950-01-01")).toBe("time");
+    expect(detectVolumeAxisLayout("t_mnth", "")).toBe("time");
+  });
+
+  it("analyzes sparse SOCAT-like coverage, skips empty t=0, and computes composite mean", () => {
+    // 4 months x 10 x 10 (100 cells/slice): t=0 empty, t=1 has 1 cell, t=2 has 3 cells (peak), t=3 empty
+    const arr = new Float32Array(400).fill(NaN);
+    arr[100 + 5] = 300;
+    arr[200 + 5] = 350;
+    arr[200 + 12] = 400;
+    arr[200 + 88] = 450;
+    const info = analyzeSparseCoverage(arr, [4, 10, 10], true)!;
+    expect(info.isSparse).toBe(true);
+    expect(info.emptyCount).toBe(2);
+    expect(info.firstValidIdx).toBe(1);
+    expect(info.peakIdx).toBe(2);
+    expect(info.everValidCount).toBe(3);
+    expect(findAdjacentValidSlice(info.validCounts, 0, 1)).toBe(1);
+    expect(findAdjacentValidSlice(info.validCounts, 2, -1)).toBe(1);
+    expect(findAdjacentValidSlice(info.validCounts, 2, 1)).toBeNull();
+    const comp = computeSparseComposite(arr, [4, 10, 10]);
+    expect(comp.validCount).toBe(3);
+    expect(comp.data[5]).toBeCloseTo(325, 3);
+    expect(comp.data[12]).toBeCloseTo(400, 3);
+    expect(Number.isNaN(comp.data[0])).toBe(true);
   });
 });

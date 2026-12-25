@@ -34,6 +34,25 @@ type PlotState ={
   showLakes: boolean;
   showRivers: boolean;
   showFeedbackModal: boolean;
+  showUpdateModal: boolean;
+  showAboutModal: boolean;
+  profileViewer: { varName: string | null; active: boolean };
+  sparseInfo: {
+    validPct: number;
+    medianValidPct: number;
+    totalCount: number;
+    validCount: number;
+    validCounts: number[];
+    peakIdx: number;
+    firstValidIdx: number;
+    emptyCount: number;
+    everValidPct: number;
+    everValidCount: number;
+    autoSwitched: boolean;
+    autoJumped: boolean;
+  } | null;
+  sparseViewMode: 'slice' | 'composite';
+  sparseBoost: boolean;
   borderColor: string;
   lonExtent: [number, number];
   latExtent: [number, number];
@@ -166,6 +185,12 @@ type PlotState ={
   setShowLakes: (v: boolean) => void;
   setShowRivers: (v: boolean) => void;
   setShowFeedbackModal: (v: boolean) => void;
+  setShowUpdateModal: (v: boolean) => void;
+  setShowAboutModal: (v: boolean) => void;
+  setProfileViewer: (v: { varName: string | null; active: boolean }) => void;
+  setSparseInfo: (v: PlotState['sparseInfo']) => void;
+  setSparseViewMode: (v: 'slice' | 'composite') => void;
+  setSparseBoost: (v: boolean) => void;
   setBorderColor: (borderColor: string) => void;
   setLonExtent: (lonExtent: [number, number]) => void;
   setLatExtent: (latExtent: [number, number]) => void;
@@ -199,7 +224,7 @@ type PlotState ={
   clearTransectPoints: () => void;
   setShowMetaModal: (show: boolean) => void;
   setShowDiffModal: (show: boolean) => void;
-  setDiffMeta: (meta: { labelA: string; labelB: string; op: string; origMin: number; origMax: number; origScaling: number } | null) => void;
+  setDiffMeta: (meta: PlotState['diffMeta']) => void;
   setProbeInfo: (info: PlotState['probeInfo']) => void;
   setProbePinned: (pinned: boolean) => void;
   setShowOceanPanel: (show: boolean) => void;
@@ -278,6 +303,12 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   showLakes: false,
   showRivers: false,
   showFeedbackModal: false,
+  showUpdateModal: false,
+  showAboutModal: false,
+  profileViewer: { varName: null, active: false },
+  sparseInfo: null,
+  sparseViewMode: 'slice',
+  sparseBoost: false,
   borderColor: "#333333",
   lonExtent: [-180, 180],
   latExtent: [-90, 90],
@@ -508,6 +539,12 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   setShowLakes: (showLakes) => set({ showLakes }),
   setShowRivers: (showRivers) => set({ showRivers }),
   setShowFeedbackModal: (showFeedbackModal) => set({ showFeedbackModal }),
+  setShowUpdateModal: (showUpdateModal) => set({ showUpdateModal }),
+  setShowAboutModal: (showAboutModal) => set({ showAboutModal }),
+  setProfileViewer: (profileViewer) => set({ profileViewer }),
+  setSparseInfo: (sparseInfo) => set({ sparseInfo }),
+  setSparseViewMode: (sparseViewMode) => set({ sparseViewMode }),
+  setSparseBoost: (sparseBoost) => set({ sparseBoost }),
   setBorderColor: (borderColor) => set({ borderColor }),
   setLonExtent: (lonExtent) => set({ lonExtent }),
   setLatExtent: (latExtent) => set({ latExtent }),

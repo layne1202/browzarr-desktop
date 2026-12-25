@@ -38,6 +38,14 @@ contextBridge.exposeInMainWorld("browzarrDesktop", {
   openProjectDialog: () => ipcRenderer.invoke("browzarr:open-project-dialog"),
   saveFileDialog: (opts) => ipcRenderer.invoke("browzarr:save-file-dialog", opts),
   submitFeedback: (payload) => ipcRenderer.invoke("pelagic:submit-feedback", payload),
+  checkUpdates: () => ipcRenderer.invoke("pelagic:check-updates"),
+  downloadUpdate: (payload) => ipcRenderer.invoke("pelagic:download-update", payload),
+  onUpdateProgress: (callback) => {
+    if (typeof callback !== "function") return () => {};
+    const handler = (_event, info) => callback(info);
+    ipcRenderer.on("pelagic:update-progress", handler);
+    return () => ipcRenderer.removeListener("pelagic:update-progress", handler);
+  },
   setTitle: (title) => ipcRenderer.send("browzarr:set-title", String(title || "Pelagic")),
   setLanguage: (lang) => ipcRenderer.send("pelagic:set-lang", lang === "en" ? "en" : "zh"),
   onOpenFile: (callback) => {

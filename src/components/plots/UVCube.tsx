@@ -205,9 +205,9 @@ export const UVCube = ( {scale} : {scale?:THREE.Vector3} )=>{
 
   useEffect(() => {
     return () => {
-      geometry.dispose(); // Dispose when unmounted
+      geometry.dispose(); // Dispose when geometry changes or unmounts
     };
-  }, []);
+  }, [geometry]);
 
   return (
       <mesh 

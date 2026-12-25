@@ -12,7 +12,8 @@ import { buildTransferLUT } from '@/gpu/tsl/utils/volumeHelpers';
 import { sampleColormap } from '@/gpu/textures/colormap';
 import { ColumnMeshes } from './TransectMeshes';
 import { IsosurfaceMesh } from './IsosurfaceMesh';
-import { invalidate, useThree } from '@react-three/fiber';
+import { useThree } from '@react-three/fiber';
+import { safeInvalidate as invalidate } from '@/lib/safeInvalidate';
 import { useAxisIndices, useDimAxis } from '@/hooks';
 import { detectVolumeAxisLayout, shouldFlipDepthZ } from '@/lib/axisOrientation';
 

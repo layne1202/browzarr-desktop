@@ -3,7 +3,7 @@ import { uniformUpdater } from '@/gpu/tsl/utils/uniformUpdater';
 import { useErrorStore } from '@/stores/ErrorStore';
 import { useGlobalStore } from '@/stores/GlobalStore';
 import { usePlotStore } from '@/stores/PlotStore';
-import { invalidate } from '@react-three/fiber';
+import { safeInvalidate as invalidate } from '@/lib/safeInvalidate';
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three/webgpu';
 import { useShallow } from 'zustand/shallow';
@@ -37,7 +37,7 @@ const SphereBlocks = () => {
         newMesh.count = count;
         newMesh.frustumCulled = false;
         return newMesh
-    },[geometry, material])
+    },[geometry, material, count])
     const nanMaterial = useMemo(()=>{
         const material = new THREE.MeshBasicMaterial({color:nanColor, opacity:(1-nanTransparency)})
         material.transparent = true;

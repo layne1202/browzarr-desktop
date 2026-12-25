@@ -133,7 +133,7 @@ export const PointProbe = () => {
               type="button"
               onClick={() => openGridMode("multiTs")}
               title={zh ? "提取当前格点与深度层的时间序列" : "Extract time series at this grid point"}
-              className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 px-2 py-0.5 text-[10px] font-medium cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-400 px-2 py-0.5 text-[10px] font-medium cursor-pointer transition-colors"
             >
               <TrendingUp className="size-3" />
               {zh ? "序列" : "TS"}
@@ -144,7 +144,7 @@ export const PointProbe = () => {
               type="button"
               onClick={() => openGridMode("pointProfile")}
               title={zh ? "提取当前格点与时间步的垂直深度廓线" : "Extract depth profile at this grid point"}
-              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 px-2 py-0.5 text-[10px] font-medium cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-400 px-2 py-0.5 text-[10px] font-medium cursor-pointer transition-colors"
             >
               <Layers className="size-3" />
               {zh ? "廓线" : "Profile"}

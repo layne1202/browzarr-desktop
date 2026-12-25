@@ -310,6 +310,8 @@ function StoreInitializerInner() {
 					case "tool-python": prepareCleanToolMode("modal"); ps.setShowPythonExportModal(true); break;
 					case "tool-meta": prepareCleanToolMode("modal"); ps.setShowMetaModal(true); break;
 					case "tool-feedback": ps.setShowFeedbackModal(true); break;
+					case "tool-updates": ps.setShowUpdateModal(true); break;
+					case "tool-about": ps.setShowAboutModal(true); break;
 					case "tool-cmd": ps.setShowCommandPalette(true); break;
 					case "tool-ts": prepareCleanToolMode("ocean"); ps.setShowOceanPanel(true); ps.setOceanPanelTab("ts"); break;
 					case "tool-section": {

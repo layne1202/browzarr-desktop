@@ -11,7 +11,7 @@ import { useValueScales } from "@/hooks";
 import { GetCurrentArray } from "@/lib/helpers";
 import { buildIsosurfaceGeometry } from "@/lib/isosurface";
 import { sampleColormap } from "@/gpu/textures/colormap";
-import { invalidate } from "@react-three/fiber";
+import { safeInvalidate as invalidate } from "@/lib/safeInvalidate";
 
 /**
  * 3D Isosurface overlay rendered inside DataCube's local coordinate frame.

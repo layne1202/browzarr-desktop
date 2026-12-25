@@ -93,6 +93,8 @@ const Navbar = React.memo(function Navbar() {
 							size="icon"
 							className="size-10 cursor-pointer"
 							tabIndex={0}
+							aria-label={t.resetCamera}
+							title={`${t.resetCamera} (R)`}
 							onClick={() => performFullReset()}
 						>
 							<RotateCcw className="size-5" />

@@ -6,7 +6,7 @@
 
 const DEPTH_NAME_RE = /^(depth|depth_std|depth_level|std_depth|dep|dep_\w+|lev|level|z|zlev|plev|pres|pressure|altitude|alt|sigma|eta|s_rho)$/i;
 const DEPTH_UNIT_RE = /^(m|meters?|metres?|km|dbar|decibar|hpa|pa|mbar)$/i;
-const TIME_NAME_RE = /^(time|valid_time|ref_time|date_time|time_counter|juld|t|date|datetime|year|month|day|hour|mon)$/i;
+const TIME_NAME_RE = /^(time|valid_time|ref_time|date_time|time_counter|time_centered|tmnth|t_mnth|times|juld|t|date|datetime|year|month|day|hour|mon)$/i;
 
 export type VolumeAxisLayout = "depth" | "time";
 

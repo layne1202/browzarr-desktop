@@ -115,9 +115,10 @@ const FlatMap = () => {
         const zOffset = isFlat || effectiveNz <= 1 ? 0 : Math.min(effectiveNz - 1, Math.floor(effectiveNz * animProg));
         const dataIdx = zOffset * sliceStride + xSize * yId + xId;
         const dataVal = sampleArrays.map(val => val ? val[dataIdx] : 0);
-        // When flipY is true, mesh scale.y=-1 means uv.y=0 hits raw row 0 (north),
-        // while useDimAxis().yArray was reversed to south-up; index mirrored yArray for true lat!
-        const latCoordIdx = flipY ? (ySize - 1 - yId) : yId;
+        // When flipY is true on a geographic map, mesh scale.y=-1 means uv.y=0 hits raw row 0 (north),
+        // while useDimAxis().yArray was reversed to south-up; index mirrored yArray for true lat.
+        // Skip mirroring in analysisMode cross-sections (where yArray is depth/time).
+        const latCoordIdx = (!analysisMode && flipY) ? (ySize - 1 - yId) : yId;
         vals.current = dataVal.map(num => transferFunc(num));
         coords.current = (analysisMode && axis == 2) ? [yArray[latCoordIdx], xArray[xId]] : [xArray[xId], yArray[latCoordIdx]]
         const pState = usePlotStore.getState();
