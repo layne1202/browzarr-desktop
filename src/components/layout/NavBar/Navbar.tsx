@@ -115,12 +115,16 @@ const Navbar = React.memo(function Navbar() {
 						</QuickTip>
 					</Button>
 					<PlotLineButton />
+					{plotOn && <span className="w-6 h-px bg-border/60 my-0.5" />}
 					{!isFlat && plotOn && (
 						<QuickTip message={zh ? "截面图" : "Cross-Section"}>
 							<Button
 								variant="ghost"
 								size="icon"
-								className="size-10 cursor-pointer"
+								className={cn(
+									"size-10 cursor-pointer rounded-xl transition-all",
+									showCrossSection && "bg-sky-500/15 ring-1 ring-sky-400/35"
+								)}
 								onClick={() => {
 									const next = !showCrossSection;
 									if (next) {
@@ -146,11 +150,14 @@ const Navbar = React.memo(function Navbar() {
 						</QuickTip>
 					)}
 					{plotOn && (
-						<QuickTip message={zh ? "分析面板" : "Analysis"}>
+						<QuickTip message={zh ? "分析" : "Analytics"}>
 							<Button
 								variant="ghost"
 								size="icon"
-								className="size-10 cursor-pointer"
+								className={cn(
+									"size-10 cursor-pointer rounded-xl transition-all",
+									showOceanPanel && "bg-sky-500/15 ring-1 ring-sky-400/35"
+								)}
 								onClick={() => {
 									const next = !showOceanPanel;
 									if (next) prepareCleanToolMode("ocean");
@@ -164,6 +171,7 @@ const Navbar = React.memo(function Navbar() {
 							</Button>
 						</QuickTip>
 					)}
+					{plotOn && <span className="w-6 h-px bg-border/60 my-0.5" />}
 					<ExportImageSettings />
 				</div>
 			</div>

@@ -48,8 +48,8 @@ const ColorAdjuster = () => {
 	return (
 		<div className='grid gap-2'>
 			{colorScale 
-			? <p>{zh ? `当前表达式：${colorScale}` : `Current operation: ${colorScale}`}</p>
-			: <p>{zh ? '对当前色标应用数值变换函数' : 'Apply an operation to the current plot'}</p>
+			? <p className='font-mono text-xs truncate'>{colorScale}</p>
+			: <p className='text-xs font-medium'>{zh ? '数值变换' : 'Scale Transform'}</p>
 			}
 			<Input type='string' placeholder={zh ? '例如：abs(x)' : 'e.g; abs(x)'}
 				onChange={e=>customShader.current = e.target.value}

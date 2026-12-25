@@ -242,7 +242,7 @@ export const LayerBar: React.FC = () => {
 
   return (
     <div
-      className="fixed bottom-[56px] left-1/2 -translate-x-1/2 z-[56] flex items-center gap-2.5 max-w-[calc(100vw-240px)] rounded-full border border-border/60 bg-popover/85 backdrop-blur-2xl px-3 py-1.5 text-[11px] text-popover-foreground shadow-xl select-none transition-all duration-200"
+      className="fixed bottom-[56px] left-1/2 -translate-x-1/2 z-[56] flex items-center gap-2.5 max-w-[calc(100vw-240px)] rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-2xl px-3 py-1.5 text-[11px] text-popover-foreground shadow-[0_8px_24px_var(--glass-shadow)] select-none transition-all duration-200"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Active GPU Z-layer scrubber (instant 60 FPS on Flat & Sphere) */}
@@ -327,11 +327,11 @@ export const LayerBar: React.FC = () => {
               }
             >
               {showMultiBadge && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-medium text-sky-400 whitespace-nowrap">
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 border border-sky-500/30 px-2 py-0.5 text-[10px] font-mono tabular-nums font-medium text-sky-400 whitespace-nowrap">
                   <Files className="size-3" />
-                  {zh ? `多文件·${fileCountDisp}` : `${fileCountDisp} files`}
+                  {fileCountDisp}
                   {skippedCount > 0 && (
-                    <span className="text-amber-400 ml-0.5">({zh ? `跳过${skippedCount}` : `-${skippedCount}`})</span>
+                    <span className="text-amber-400">-{skippedCount}</span>
                   )}
                 </span>
               )}

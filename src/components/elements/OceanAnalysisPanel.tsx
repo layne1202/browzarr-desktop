@@ -5,6 +5,7 @@ import { useShallow } from "zustand/shallow";
 import { RiCloseLargeLine } from "react-icons/ri";
 import { Download, GripHorizontal, AlertTriangle, RotateCcw, Loader2, Files } from "lucide-react";
 import { Button } from "@/components/ui/button-enhanced";
+import { InfoTip } from "./InfoTip";
 import { useGlobalStore } from "@/stores/GlobalStore";
 import { usePlotStore } from "@/stores/PlotStore";
 import { useAnalysisStore } from "@/stores/AnalysisStore";
@@ -748,24 +749,26 @@ export const OceanAnalysisPanel = () => {
     <div
       ref={panelRef}
       style={panelPos ? { left: panelPos.x, top: panelPos.y } : { left: 68, top: 68 }}
-      className="fixed z-[62] w-[460px] max-w-[92vw] rounded-2xl border border-border bg-popover/95 backdrop-blur-xl text-popover-foreground shadow-2xl overflow-hidden text-xs select-none"
+      className="fixed z-[62] w-[376px] max-w-[92vw] rounded-2xl border border-border/70 bg-popover/85 backdrop-blur-2xl text-popover-foreground shadow-2xl overflow-hidden text-xs select-none"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Draggable header */}
       <div
-        className="flex items-center justify-between px-3.5 py-2.5 border-b border-border/70 cursor-move bg-muted/30"
+        className="flex items-center justify-between px-3 py-2 border-b border-border/60 cursor-move bg-muted/20"
         onPointerDown={onHeaderDown}
         onPointerMove={onHeaderMove}
         onPointerUp={onHeaderUp}
       >
-        <div className="flex items-center gap-2">
-          <GripHorizontal className="size-3.5 text-muted-foreground" />
+        <div className="flex items-center gap-1.5">
+          <GripHorizontal className="size-3.5 text-muted-foreground/70" />
           <span className="font-semibold text-xs">
-            {zh ? "海洋科研分析工作台" : "Ocean Analytics"}
+            {zh ? "分析" : "Analytics"}
           </span>
-          <span className="font-mono text-[10px] text-muted-foreground">
-            {variable ?? ""}
-          </span>
+          {variable && (
+            <span className="font-mono text-[10px] px-1.5 py-0 rounded-md bg-muted/70 text-muted-foreground">
+              {variable}
+            </span>
+          )}
         </div>
         <Button
           variant="ghost"
@@ -820,15 +823,24 @@ export const OceanAnalysisPanel = () => {
           <>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>{zh ? "Fay & McKinley (2014) 大洋分区（赤道区分南北太/大）" : "Ocean Basins (Equator split Pac/Atl)"}</span>
+                <span className="inline-flex items-center gap-1 font-medium">
+                  {zh ? "海盆" : "Basin"}
+                  <InfoTip
+                    content={
+                      zh
+                        ? "基于 Fay & McKinley (2014) 大洋生物区，并沿赤道进一步区分南北太平洋与南北大西洋。"
+                        : "Fay & McKinley (2014) ocean biomes, split along the equator for North/South Pacific & Atlantic."
+                    }
+                  />
+                </span>
                 {selectedBasinId !== 0 && (
                   <button
                     type="button"
                     onClick={() => handleSelectBasin(0)}
-                    className="inline-flex items-center gap-1 text-primary hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-primary hover:underline cursor-pointer text-[10.5px]"
                   >
                     <RotateCcw className="size-3" />
-                    {zh ? "显示全球" : "Global"}
+                    {zh ? "全球" : "Global"}
                   </button>
                 )}
               </div>
@@ -989,8 +1001,9 @@ export const OceanAnalysisPanel = () => {
                   const pts = mfTsResult.values.map((v, i) => ({ x: mfTsResult.xValues[i], y: v })).filter((p): p is { x: number; y: number } => p.y !== null && Number.isFinite(p.y));
                   if (pts.length < 2) {
                     return (
-                      <div className="text-center text-[10.5px] text-muted-foreground py-3">
-                        {zh ? "该格点位于陆地或缺测，请点击海域像元或修改经纬度后重试。" : "Selected point is masked/NaN on land."}
+                      <div className="inline-flex items-center justify-center gap-1 w-full text-[10.5px] text-muted-foreground py-3">
+                        <span>{zh ? "陆地 / 缺测" : "Land / NaN"}</span>
+                        <InfoTip content={zh ? "请点击海域像元或修改经纬度后重试。" : "Click an ocean cell or adjust lat/lon."} />
                       </div>
                     );
                   }
@@ -1174,8 +1187,9 @@ export const OceanAnalysisPanel = () => {
                     .filter((p): p is { depth: number; val: number } => p.val !== null && Number.isFinite(p.val));
                   if (pts.length < 2) {
                     return (
-                      <div className="text-center text-[10.5px] text-muted-foreground py-3">
-                        {zh ? "该格点位于陆地或有效深度层不足，请选择海域格点。" : "Selected grid cell is on land / insufficient wet levels."}
+                      <div className="inline-flex items-center justify-center gap-1 w-full text-[10.5px] text-muted-foreground py-3">
+                        <span>{zh ? "陆地 / 缺测" : "Land / NaN"}</span>
+                        <InfoTip content={zh ? "该格点有效深度层不足，请选择海域格点。" : "Insufficient wet depth levels; pick an ocean cell."} />
                       </div>
                     );
                   }
@@ -1259,26 +1273,46 @@ export const OceanAnalysisPanel = () => {
             ) : seriesCap.canPlotAny1DSeries ? (
               <>
                 <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
-                  <span className="font-medium text-foreground">
-                    {seriesCap.seriesKind === "profile"
-                      ? (zh
-                        ? `区域平均垂直廓线（横轴：${dimNames[zIdx] ?? "depth"}${dimUnits[zIdx] ? ` [${dimUnits[zIdx]}]` : ""}）`
-                        : `Area-Weighted Vertical Profile (${dimNames[zIdx] ?? "depth"})`)
-                      : (zh ? "区域平均时间序列" : "Area-Weighted Time Series")}
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                    <span>
+                      {seriesCap.seriesKind === "profile"
+                        ? (zh ? "均值廓线" : "Mean Profile")
+                        : (zh ? "均值序列" : "Mean Series")}
+                    </span>
+                    {seriesCap.seriesKind === "profile" && (
+                      <span className="font-mono text-[9.5px] text-muted-foreground font-normal">
+                        {dimNames[zIdx] ?? "depth"}{dimUnits[zIdx] ? ` · ${dimUnits[zIdx]}` : ""}
+                      </span>
+                    )}
+                    <InfoTip
+                      content={
+                        zh
+                          ? "按 cos(纬度) 面积加权计算当前选中海盆的区域平均值。"
+                          : "cos(lat) area-weighted mean over the selected basin."
+                      }
+                    />
                   </span>
                   {seriesCap.seriesKind === "profile" && seriesCap.isSingleTimestep && !isMultiTimeMerged && (
-                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[9.5px] font-medium">
-                      {zh ? "仅 1 个时间步 · 无时间序列" : "1 timestep · no time series"}
+                    <span
+                      title={zh ? "文件仅含 1 个时间步，无时间序列" : "Single timestep — no time series"}
+                      className="px-1.5 py-0.5 rounded-md bg-muted/70 text-muted-foreground text-[9.5px] font-medium"
+                    >
+                      {zh ? "单期" : "1 step"}
                     </span>
                   )}
                 </div>
                 {renderSeriesSvg()}
               </>
             ) : (
-              <div className="rounded-xl border border-dashed border-border/80 bg-muted/25 px-3 py-4 text-center text-[11px] text-muted-foreground leading-relaxed">
-                {zh
-                  ? `当前数据仅含 ${seriesCap.timeDimLength ?? seriesCap.zLength} 个时间步 / 单个层级，无法绘制时间序列。仍可使用上方按钮一键查看各海盆空间分布。`
-                  : `Only ${seriesCap.timeDimLength ?? seriesCap.zLength} timestep/level available — time series is disabled. Basin map masking remains active.`}
+              <div className="rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-3 text-center text-[11px] text-muted-foreground inline-flex items-center justify-center gap-1.5 w-full">
+                <span>{zh ? "单期数据" : "Single Step"}</span>
+                <InfoTip
+                  content={
+                    zh
+                      ? `仅含 ${seriesCap.timeDimLength ?? seriesCap.zLength} 个时间步/层级，无法绘制曲线；上方海盆空间隔离仍正常可用。`
+                      : `Only ${seriesCap.timeDimLength ?? seriesCap.zLength} step available; curve disabled, basin masking stays active.`
+                  }
+                />
               </div>
             )}
 
@@ -1320,14 +1354,19 @@ export const OceanAnalysisPanel = () => {
         {oceanPanelTab === "temporal" && (
           <div className="space-y-3">
             {!seriesCap.canPlotTimeSeries && !isMultiTimeMerged ? (
-              <div className="py-6 px-3 text-center text-muted-foreground text-xs leading-relaxed">
-                {seriesCap.seriesKind === "profile"
-                  ? (zh
-                    ? `当前变量为深度维三维场${seriesCap.isSingleTimestep ? "（文件仅含 1 个时间步）" : ""}，无多期时间序列；月气候态 / 去季节距平 / 线性趋势仅适用于时间步 ≥ 2 的变量。`
-                    : `Active 3D field is a depth profile${seriesCap.isSingleTimestep ? " (file has only 1 timestep)" : ""}. Climatology / anomaly / trend require a multi-step time axis.`)
-                  : (zh
-                    ? `当前数据仅含 ${seriesCap.timeDimLength ?? seriesCap.zLength} 个时间步 / 层级，无法计算气候态、距平或线性趋势。`
-                    : `Only ${seriesCap.timeDimLength ?? seriesCap.zLength} timestep/level available. Climatology, anomaly, and trend require a multi-step time axis.`)}
+              <div className="py-6 px-3 text-center text-muted-foreground text-xs inline-flex items-center justify-center gap-1.5 w-full">
+                <span>{zh ? "无多期时间维" : "No Time Series"}</span>
+                <InfoTip
+                  content={
+                    seriesCap.seriesKind === "profile"
+                      ? (zh
+                        ? "当前变量为深度维三维场且仅含 1 个时间步；气候态 / 距平 / 趋势需时间步 ≥ 2。"
+                        : "3D depth-only field (1 timestep). Climatology / anomaly / trend require ≥ 2 steps.")
+                      : (zh
+                        ? `仅含 ${seriesCap.timeDimLength ?? seriesCap.zLength} 个时间步/层级，无法计算气候态、距平或线性趋势。`
+                        : `Only ${seriesCap.timeDimLength ?? seriesCap.zLength} step available.`)
+                  }
+                />
               </div>
             ) : (
               <>
@@ -1439,27 +1478,37 @@ export const OceanAnalysisPanel = () => {
                     </button>
                   ))}
                 </div>
-                <div className="rounded-xl border border-border/70 bg-muted/35 p-2.5 text-[11px] text-muted-foreground leading-relaxed">
-                  {busyTemporal
-                    ? (zh ? "正在流式扫描多文件计算逐格点统计…" : "Streaming multi-file temporal field…")
-                    : temporalMsg
-                      ? (
-                        <>
-                          <div>{temporalMsg}</div>
-                          {sigPct !== null && (
-                            <div className="mt-1 text-foreground font-medium">
-                              {zh ? `显著格点 (p < 0.05) 占比：${sigPct.toFixed(1)}%（已自动应用 balance 零对称色标）` : `Significant cells (p < 0.05): ${sigPct.toFixed(1)}%`}
-                            </div>
-                          )}
-                        </>
-                      )
-                      : sigPct !== null
-                        ? (zh
-                          ? `已完成逐格点线性回归（已自动切换 balance 零对称色标）。显著格点 (p < 0.05) 占比：${sigPct.toFixed(1)}%。`
-                          : `OLS trend map ready (auto balance diverging colormap). Significant cells (p < 0.05): ${sigPct.toFixed(1)}%.`)
-                        : (zh
-                          ? "自动按文件名精确日期与 CF 日历解析月份。距平与趋势模式会自动切换 balance 零对称色标。"
-                          : "Automatically decodes exact dates & CF calendar months. Anomaly & trend modes auto-apply zero-symmetric balance palette.")}
+                <div className="flex items-center justify-between text-[10.5px] text-muted-foreground px-0.5">
+                  <span className="inline-flex items-center gap-1">
+                    {zh ? "统计模式" : "Mode"}
+                    <InfoTip
+                      content={
+                        zh
+                          ? "按文件名与 CF 日历解析月份；距平与趋势模式自动切换 balance 零对称色标，趋势附显著性检验 (p < 0.05)。"
+                          : "Decodes CF/filename months. Anomaly & trend auto-switch to diverging balance palette; trend includes p < 0.05 test."
+                      }
+                    />
+                  </span>
+                  {busyTemporal ? (
+                    <span className="inline-flex items-center gap-1 text-sky-400">
+                      <Loader2 className="size-3 animate-spin" />
+                      {zh ? "计算中" : "Computing"}
+                    </span>
+                  ) : sigPct !== null ? (
+                    <span
+                      title={temporalMsg ?? (zh ? "显著格点占比（OLS 双尾检验）" : "Significant grid cells (OLS two-tailed)")}
+                      className="px-1.5 py-0.5 rounded-md bg-orange-500/15 text-orange-400 font-mono tabular-nums text-[10px]"
+                    >
+                      p&lt;0.05: {sigPct.toFixed(1)}%
+                    </span>
+                  ) : temporalMsg ? (
+                    <span
+                      title={temporalMsg}
+                      className="px-1.5 py-0.5 rounded-md bg-muted/70 text-foreground font-mono text-[10px] truncate max-w-[190px]"
+                    >
+                      {zh ? "已完成" : "Ready"}
+                    </span>
+                  ) : null}
                 </div>
               </>
             )}
@@ -1487,30 +1536,46 @@ export const OceanAnalysisPanel = () => {
               ))}
             </div>
 
-            <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-muted-foreground">
-              <span>{zh ? `有效覆盖: ${(100 - qcStats.nanPct).toFixed(1)}% (${qcStats.validCount.toLocaleString()})` : `Valid: ${(100 - qcStats.nanPct).toFixed(1)}%`}</span>
-              <span>NaN: {qcStats.nanPct.toFixed(1)}%</span>
+            <div className="flex items-center justify-between text-[10.5px] font-mono tabular-nums text-muted-foreground">
+              <span>{zh ? `有效 ${(100 - qcStats.nanPct).toFixed(1)}%` : `Valid ${(100 - qcStats.nanPct).toFixed(1)}%`}</span>
+              <span className="flex items-center gap-2">
+                {qcStats.outlierCount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-500 text-[10px]">
+                    <AlertTriangle className="size-3" />
+                    {zh ? `离群 ${qcStats.outlierCount.toLocaleString()}` : `${qcStats.outlierCount.toLocaleString()} outliers`}
+                    <InfoTip
+                      iconSize={11}
+                      content={
+                        zh
+                          ? "检测到 |z| > 4σ 的极端离群点，可拖动下方蓝/橙竖线实时裁剪色标范围。"
+                          : "Extreme outliers (|z| > 4σ) detected. Drag blue/orange handles below to clip range."
+                      }
+                    />
+                  </span>
+                )}
+                <span>NaN {qcStats.nanPct.toFixed(1)}%</span>
+              </span>
             </div>
-
-            {qcStats.outlierCount > 0 && (
-              <div className="flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-600 dark:text-amber-400">
-                <AlertTriangle className="size-3.5 shrink-0" />
-                {zh
-                  ? `检测到 ${qcStats.outlierCount.toLocaleString()} 个极端离群点 (|z| > 4σ)，可拖动下方直方图竖线裁剪显示范围。`
-                  : `${qcStats.outlierCount.toLocaleString()} outliers (|z| > 4σ) detected. Drag handles below to clip range.`}
-              </div>
-            )}
 
             {/* Interactive Histogram with draggable min/max handles */}
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
-                <span>{zh ? "拖动蓝/橙竖线实时调节色标区间" : "Drag blue/orange handles to adjust colorbar range"}</span>
+                <span className="inline-flex items-center gap-1">
+                  {zh ? "分布直方图" : "Distribution"}
+                  <InfoTip
+                    content={
+                      zh
+                        ? "拖动蓝线（下限）或橙线（上限）可实时裁剪色标区间。"
+                        : "Drag blue (min) or orange (max) handles to clip colorbar range live."
+                    }
+                  />
+                </span>
                 <button
                   type="button"
                   onClick={() => { setCScale(1); setCOffset(0); }}
                   className="text-primary hover:underline cursor-pointer"
                 >
-                  {zh ? "复位范围" : "Reset"}
+                  {zh ? "复位" : "Reset"}
                 </button>
               </div>
               {(() => {

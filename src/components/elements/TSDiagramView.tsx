@@ -68,7 +68,7 @@ export const TSDiagramView = () => {
         sData = await ncModule.getVariableArray(salVar);
       }
       if (!tData && !sData) {
-        setErrMsg(zh ? "无法读取温度/盐度数组，请先绘制其中一个变量或确认数据集包含温盐变量。" : "Unable to read T/S arrays.");
+        setErrMsg(zh ? "未找到温盐变量" : "T/S variables not found");
       }
       setTempArr(tData);
       setSalArr(sData);

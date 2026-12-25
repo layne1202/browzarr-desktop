@@ -7,17 +7,24 @@
   justify-content: space-around;
   
   /* Desktop positioning and sizing (default) */
-  width: 60px;
+  width: 56px;
   max-height: 500px;
   scroll-behavior: smooth; 
-  right: 8px;
+  right: 10px;
   top: 25vh;
   transform: none;
   user-select: none;
+  /* Unified frosted glass token */
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  border-radius: 14px;
+  box-shadow: 0 8px 24px var(--glass-shadow);
   /* Styling */
   z-index: 2;
-  gap: 1rem;
-  padding: 0.25rem;
+  gap: 0.55rem;
+  padding: 0.4rem 0.25rem;
 }
 
 .panel-item{

@@ -1334,7 +1334,7 @@ export const CrossSectionPanel = () => {
       {crossSectionAxis === "transect" && transectPoints.length < 2 ? (
         <div className="py-10 text-center text-xs text-muted-foreground space-y-2 border border-dashed border-border rounded-xl bg-muted/25">
           <p className="text-foreground font-medium">
-            {zh ? "请在球面或平面地图上依次点击起点 A 与终点 B" : "Click start point A and end point B on the globe or flat map"}
+            {zh ? "点击地图选择 A → B" : "Click A → B on map"}
           </p>
           <p className="text-[11px] text-primary font-mono">
             {transectPoints.length === 1

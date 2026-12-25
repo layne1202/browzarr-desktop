@@ -72,7 +72,9 @@ export const VectorPanel = () => {
         <input type="color" value={vectorColor} onChange={(e) => setVectorColor(e.target.value)} className="w-8 h-6 rounded border border-border cursor-pointer bg-transparent" />
       </div>
       {!autoU && !vectorUName && (
-        <p className="text-[10.5px] text-amber-400">{zh ? "当前文件未自动检测到 u/v 矢量分量，请在上方下拉框手动指定。" : "No u/v variables auto-detected; select manually above."}</p>
+        <p className="text-[10.5px] text-amber-400" title={zh ? "当前文件未自动检测到 u/v 矢量分量，请在上方手动选择" : "No u/v variables auto-detected; select manually above."}>
+          {zh ? "请手动指定 u/v 分量" : "Select u/v manually"}
+        </p>
       )}
     </div>
   );

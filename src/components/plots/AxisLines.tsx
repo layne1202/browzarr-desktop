@@ -18,6 +18,77 @@ import { useAxisIndices, useDimAxis } from '@/hooks';
 import * as THREE from 'three/webgpu'
 import { CanvasText } from './utils/CanvasText';
 import { detectVolumeAxisLayout, shouldFlipDepthZ } from '@/lib/axisOrientation';
+import proj4 from 'proj4';
+import { DEFAULT_NATIVE_CRS, formatLonLabel, parseCentralLon, detectPresetId } from '@/data/geo/projectionPresets';
+
+function fmtLatLabel(lat: number): string {
+  if (Math.abs(lat) < 0.01) return '0°';
+  return lat > 0 ? `${Math.round(lat)}°N` : `${Math.round(Math.abs(lat))}°S`;
+}
+
+function buildProjectedGeoTicks(
+  destCRS: string | undefined,
+  nativeCRS: string | undefined,
+  xArr: ArrayLike<number> | undefined,
+  yArr: ArrayLike<number> | undefined,
+): { xTicks: NiceTick[]; yTicks: NiceTick[] } | null {
+  if (!destCRS || !xArr || !yArr || xArr.length < 2 || yArr.length < 2) return null;
+  const presetId = detectPresetId(destCRS);
+  // Show clean geographic lon/lat axes on cylindrical & pseudo-cylindrical world projections
+  const supported = ['eqc', 'merc', 'mill', 'cea', 'robin', 'eqearth', 'moll', 'sinu'];
+  if (!presetId || !supported.includes(presetId)) return null;
+  let proj: proj4.Converter;
+  try {
+    proj = proj4(nativeCRS || DEFAULT_NATIVE_CRS, destCRS);
+  } catch {
+    return null;
+  }
+  const lon0 = parseCentralLon(destCRS) ?? 0;
+  const x0 = Number(xArr[0]);
+  const x1 = Number(xArr[xArr.length - 1]);
+  const y0 = Number(yArr[0]);
+  const y1 = Number(yArr[yArr.length - 1]);
+  const xSpan = x1 - x0;
+  const ySpan = y1 - y0;
+  if (!Number.isFinite(xSpan) || !Number.isFinite(ySpan) || Math.abs(xSpan) < 1e-6 || Math.abs(ySpan) < 1e-6) {
+    return null;
+  }
+
+  const xTicks: NiceTick[] = [];
+  const stepLon = 60;
+  for (let d = -180; d <= 180; d += stepLon) {
+    // Avoid duplicating ±180° relative to central meridian
+    if (d === 180) continue;
+    const rawLon = lon0 + d;
+    const wrapped = ((rawLon + 180) % 360 + 360) % 360 - 180;
+    // Project just inside the antimeridian seam for endpoints so proj4 keeps correct sign
+    const safeDelta = Math.abs(d) >= 179.9 ? Math.sign(d) * 179.5 : d;
+    const testLon = ((lon0 + safeDelta + 180) % 360 + 360) % 360 - 180;
+    const [px] = proj.forward([testLon, 0]);
+    if (!Number.isFinite(px)) continue;
+    const frac = (px - x0) / xSpan;
+    if (frac < -0.02 || frac > 1.02) continue;
+    xTicks.push({
+      frac: Math.max(0, Math.min(1, frac)),
+      value: wrapped,
+      label: formatLonLabel(wrapped),
+    });
+  }
+  xTicks.sort((a, b) => a.frac - b.frac);
+
+  const yTicks: NiceTick[] = [];
+  for (const lat of [-60, -30, 0, 30, 60]) {
+    const [, py] = proj.forward([lon0, lat]);
+    if (!Number.isFinite(py)) continue;
+    const frac = (py - y0) / ySpan;
+    if (frac < 0.01 || frac > 0.99) continue;
+    yTicks.push({ frac, value: lat, label: fmtLatLabel(lat) });
+  }
+  yTicks.sort((a, b) => a.frac - b.frac);
+
+  if (xTicks.length < 2 || yTicks.length < 2) return null;
+  return { xTicks, yTicks };
+}
 function fmtAxisTick(val: number, unit?: string): string {
   if (typeof val === 'number' && Number.isFinite(val)) {
     if (Math.abs(val) >= 10000) {
@@ -568,18 +639,18 @@ const FLAT_AXIS_CONSTANTS = {
   INITIAL_RESOLUTION: 7,
   MAX_RESOLUTION: 20,
   MIN_RESOLUTION: 1,
-  LINE_WIDTH: 2.0,
-  TICK_LENGTH: 0.05,
-  TICK_FONT_SIZE: 0.05,
-  TITLE_FONT_SIZE: 0.08,
-  CONTROL_FONT_SIZE: 0.125,
-  X_TITLE_OFFSET: 0.15,
-  Y_TITLE_OFFSET: 0.325,
+  LINE_WIDTH: 1.0,
+  TICK_LENGTH: 0.028,
+  TICK_FONT_SIZE: 0.048,
+  TITLE_FONT_SIZE: 0.068,
+  CONTROL_FONT_SIZE: 0.11,
+  X_TITLE_OFFSET: 0.13,
+  Y_TITLE_OFFSET: 0.28,
 };
 
 const FlatAxis = () =>{
   const {axisDimArrays, axisDimNames, axisDimUnits} = useGlobalStore(useShallow(s => s))
-  const {plotType, rotateFlat} = usePlotStore(useShallow(s => s))
+  const {plotType, rotateFlat, destCRS, nativeCRS} = usePlotStore(useShallow(s => s))
   const {hideAxis, hideAxisControls} = useImageExportStore(useShallow(s => s))
   const {analysisMode, analysisDim:axis} = useAnalysisStore(useShallow(s => s))
 
@@ -648,7 +719,17 @@ const FlatAxis = () =>{
     return {colorHex: col.getHex(), colorString: `#${col.getHexString()}`}
   },[secondaryColor])
 
-  const lineMat = useMemo(()=>new THREE.Line2NodeMaterial({color: colorHex ? colorHex : 0, linewidth: FLAT_AXIS_CONSTANTS.LINE_WIDTH}),[colorHex])
+  const lineMat = useMemo(()=>new THREE.Line2NodeMaterial({color: colorHex ? colorHex : 0, linewidth: FLAT_AXIS_CONSTANTS.LINE_WIDTH, transparent: true, opacity: 0.42}),[colorHex])
+  const tickColor = useMemo(() => {
+    if (!colorString) return colorString;
+    const isLight = colorHex === 0 || (colorHex !== undefined && ((colorHex >> 16) & 255) < 80);
+    return isLight ? '#475569' : '#cbd5e1';
+  }, [colorString, colorHex]);
+  const geoProjTicks = useMemo(
+    () => (analysisMode ? null : buildProjectedGeoTicks(destCRS, nativeCRS, axisArrays[widthIdx], axisArrays[heightIdx])),
+    [analysisMode, destCRS, nativeCRS, axisArrays, widthIdx, heightIdx]
+  );
+  const useGeoProjTicks = Boolean(geoProjTicks);
   const tickLength = FLAT_AXIS_CONSTANTS.TICK_LENGTH;
   const xLine = useMemo(()=> {
     const geom = new LineSegmentsGeometry().setPositions( [(-1/(swap ? shapeRatio : 1)-tickLength/2), 0, 0, (1/(swap ? shapeRatio : 1)+tickLength/2), 0, 0]);
@@ -705,13 +786,14 @@ const FlatAxis = () =>{
       {/* X Group */}
       <group position={[0, -(swap ? 1 :  shapeRatio)-tickLength/2, 0]} rotation={[ Math.PI/2, 0, 0]}> 
         <primitive key={'xLine'} object={xLine} />
-        {(buildNiceTicks(axisArrays[widthIdx], xResolution, axisUnits[widthIdx]).length > 0
-          ? buildNiceTicks(axisArrays[widthIdx], xResolution, axisUnits[widthIdx])
-          : Array.from({ length: xResolution }, (_, idx) => {
-              const f = xResolution > 1 ? idx / (xResolution - 1) : 0;
-              const val = axisArrays[widthIdx]?.[getFactor(f, true)] ?? 0;
-              return { frac: f, value: val, label: fmtAxisTick(val, axisUnits[widthIdx]) };
-            })
+        {(geoProjTicks?.xTicks
+          ?? (buildNiceTicks(axisArrays[widthIdx], xResolution, axisUnits[widthIdx]).length > 0
+            ? buildNiceTicks(axisArrays[widthIdx], xResolution, axisUnits[widthIdx])
+            : Array.from({ length: xResolution }, (_, idx) => {
+                const f = xResolution > 1 ? idx / (xResolution - 1) : 0;
+                const val = axisArrays[widthIdx]?.[getFactor(f, true)] ?? 0;
+                return { frac: f, value: val, label: fmtAxisTick(val, axisUnits[widthIdx]) };
+              }))
         ).map((tk, idx) => (
           <group key={`xGroup_${idx}`} position={[-(swap ? 1/shapeRatio : 1) + tk.frac * 2 * (swap ? 1/shapeRatio : 1), 0, 0]}>
             <TickMark geom={tickGeom} mat={lineMat} rotation={[0, 0, 0]} />
@@ -720,12 +802,13 @@ const FlatAxis = () =>{
               anchorX={'center'}
               anchorY={'top'}
               fontSize={FLAT_AXIS_CONSTANTS.TICK_FONT_SIZE}
-              color={colorString}
+              color={tickColor}
               rotation={[-Math.PI/2, 0, 0]}
-              position={[0, 0, FLAT_AXIS_CONSTANTS.TICK_LENGTH]}
+              position={[0, 0, FLAT_AXIS_CONSTANTS.TICK_LENGTH * 1.45]}
             >{tk.label}</CanvasText>
           </group>
         ))}
+        {!useGeoProjTicks && (
         <group rotation={[-Math.PI/2, 0, 0]} position={[0, 0, FLAT_AXIS_CONSTANTS.X_TITLE_OFFSET]}>
           <CanvasText 
             key={'xTitle'}
@@ -765,17 +848,19 @@ const FlatAxis = () =>{
             </CanvasText>}
           </group>
         </group>
+        )}
       </group>
     {/* Vertical Group */}
     <group position={[-(swap ? 1/shapeRatio : 1 )- tickLength/2, 0, 0]}> 
       <primitive key={'yLine'} object={yLine} />
-      {(buildNiceTicks(axisArrays[heightIdx], yResolution, axisUnits[heightIdx]).length > 0
-          ? buildNiceTicks(axisArrays[heightIdx], yResolution, axisUnits[heightIdx])
-          : Array.from({ length: yResolution }, (_, idx) => {
-              const f = yResolution > 1 ? idx / (yResolution - 1) : 0;
-              const val = axisArrays[heightIdx]?.[getFactor(f)] ?? 0;
-              return { frac: f, value: val, label: fmtAxisTick(val, axisUnits[heightIdx]) };
-            })
+      {(geoProjTicks?.yTicks
+        ?? (buildNiceTicks(axisArrays[heightIdx], yResolution, axisUnits[heightIdx]).length > 0
+            ? buildNiceTicks(axisArrays[heightIdx], yResolution, axisUnits[heightIdx])
+            : Array.from({ length: yResolution }, (_, idx) => {
+                const f = yResolution > 1 ? idx / (yResolution - 1) : 0;
+                const val = axisArrays[heightIdx]?.[getFactor(f)] ?? 0;
+                return { frac: f, value: val, label: fmtAxisTick(val, axisUnits[heightIdx]) };
+              }))
         ).map((tk, idx) => (
           <group key={`yGroup_${idx}`} position={[0, -(swap ? 1 : shapeRatio) + tk.frac * 2 * (swap ? 1 : shapeRatio), 0]} rotation={[0, 0, Math.PI]}>
             <TickMark geom={tickGeom} mat={lineMat} rotation={[0, Math.PI/2, 0]} />
@@ -784,12 +869,13 @@ const FlatAxis = () =>{
               anchorX={'right'}
               anchorY={'middle'}
               fontSize={FLAT_AXIS_CONSTANTS.TICK_FONT_SIZE}
-              color={colorString}
+              color={tickColor}
               rotation={[0, 0, -Math.PI]}
-              position={[FLAT_AXIS_CONSTANTS.TICK_LENGTH*1.4, 0, 0]}
+              position={[FLAT_AXIS_CONSTANTS.TICK_LENGTH * 1.9, 0, 0]}
             >{tk.label}</CanvasText>
           </group>
         ))}
+        {!useGeoProjTicks && (
         <group rotation={[0, 0, 0]} position={[-FLAT_AXIS_CONSTANTS.Y_TITLE_OFFSET, 0, 0]}>
           <CanvasText 
             key={'yTitle'}
@@ -831,6 +917,7 @@ const FlatAxis = () =>{
             </CanvasText>}
           </group>
         </group>
+        )}
     </group>
     </group>
   )

@@ -32,6 +32,7 @@ export { Input } from "./input";
 export { Switcher } from "../widgets/Switcher";
 export {KeyFrames} from "../elements/KeyFrames";
 export {AxisBars} from "../elements/AxisBars";
+export { InfoTip } from "../elements/InfoTip";
 export {
   Navbar,
   Footer,

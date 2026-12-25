@@ -179,9 +179,9 @@ export const SplitCompareModal = () => {
       <div className="w-[min(980px,96vw)] max-h-[90vh] flex flex-col rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-border/70">
           <div>
-            <h3 className="text-sm font-semibold">{zh ? "分屏并排同步对比（Split Compare）" : "Split-View Comparison"} — {variable ?? "—"}</h3>
+            <h3 className="text-sm font-semibold">{zh ? "分屏对比" : "Split Compare"} <span className="font-mono text-xs text-muted-foreground font-normal">{variable ?? ""}</span></h3>
             <p className="text-[11px] font-mono text-muted-foreground mt-0.5 tabular-nums">
-              {hoverReadout ?? (zh ? "悬停任一子图同步显示十字准星与 A / B / Δ 数值" : "Hover either map for synced crosshair & A/B/Δ readout")}
+              {hoverReadout ?? (zh ? "悬停联动显示 A / B / Δ" : "Hover for synced A/B/Δ")}
             </p>
           </div>
           <div className="flex items-center gap-2">

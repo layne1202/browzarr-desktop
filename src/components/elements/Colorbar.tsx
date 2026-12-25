@@ -27,6 +27,7 @@ import {
 } from "@/lib/unitConversion";
 import { isCvdSafeColormap } from "@/lib/colormapAdvisor";
 import { useLanguageStore } from "@/lib/i18n";
+import { BASIN_BY_ID } from "@/lib/oceanBasins";
 
 const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
   const zh = useLanguageStore((s) => s.language === "zh");
@@ -39,6 +40,7 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
     }))
   );
   const colorScale = usePlotStore((s) => s.colorScale);
+  const selectedBasinId = usePlotStore((s) => s.selectedBasinId);
   const unitConversion = usePlotStore((s) => s.unitConversion);
   const setUnitConversion = usePlotStore((s) => s.setUnitConversion);
   const colormapName = useColormapStore((s) => s.colormapName);
@@ -72,6 +74,10 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
   const [tickCount, setTickCount] = useState<number>(5);
   // --- Title States --- //
   const colorString = colorScale ? `(${colorScale?.slice(0, -1)})` : "";
+  const basinBadge =
+    selectedBasinId !== 0
+      ? (zh ? BASIN_BY_ID[selectedBasinId]?.shortZh : BASIN_BY_ID[selectedBasinId]?.nameEn)
+      : undefined;
   const analysisSuffix = useMemo(() => {
     if (analysisMode) {
       const twoVar = Boolean(analysisVar2);
@@ -80,8 +86,8 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
         operationMap[thisOperation as keyof typeof operationMap] ??
         (thisOperation || "");
       return twoVar
-        ? `+ ${analysisVar2}${theseUnits ? ` (${theseUnits})` : ""}`
-        : `${theseUnits ? ` (${theseUnits})` : ""}`;
+        ? `+ ${analysisVar2}${theseUnits ? ` · ${theseUnits}` : ""}`
+        : `${theseUnits ? `${theseUnits}` : ""}`;
     }
     return "";
   }, [analysisMode, execute, kernelOp, operation, analysisVar2]);
@@ -297,8 +303,17 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
             displayUnit && <span>[{displayUnit}]</span>
           )}
 
-          {analysisSuffix && <span>{analysisSuffix}</span>}
-          {colorString && <span>{colorString}</span>}
+          {basinBadge && (
+            <span className="text-[11px] font-medium text-sky-400/90 ml-0.5">
+              · {basinBadge}
+            </span>
+          )}
+          {analysisSuffix && (
+            <span className="text-[11px] font-normal text-muted-foreground ml-0.5">
+              · {analysisSuffix}
+            </span>
+          )}
+          {colorString && <span className="text-[11px] text-muted-foreground">{colorString}</span>}
           {!bivariate && cvdSafe && (
             <span
               title={
@@ -328,21 +343,26 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
           />
         )}
         <div
+          className="opacity-55 hover:opacity-100 transition-opacity"
           style={{
             position: "absolute",
             right: "0%",
-            bottom: "100%",
+            bottom: "112%",
             display: "flex",
-            width: "10%",
-            justifyContent: "space-around",
+            width: "36px",
+            justifyContent: "space-between",
           }}
         >
           <FaMinus
+            size={10}
             className="cursor-pointer"
+            title={zh ? "减少刻度" : "Fewer ticks"}
             onClick={() => setTickCount(Math.max(tickCount - 1, 2))}
           />
           <FaPlus
+            size={10}
             className="cursor-pointer"
+            title={zh ? "增加刻度" : "More ticks"}
             onClick={() => setTickCount(Math.min(tickCount + 1, 10))}
           />
         </div>
@@ -350,14 +370,16 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
           <Popover>
             <PopoverTrigger asChild>
               <LuSettings
+                className="opacity-60 hover:opacity-100 transition-opacity"
+                title={zh ? "色标变换与精度" : "Color scale & precision"}
                 style={{
                   position: "absolute",
-                  right: "101%",
+                  right: "102%",
                   bottom: "50%",
                   cursor: "pointer",
                   transform: "translatey(50%)",
                 }}
-                size={20}
+                size={16}
               />
             </PopoverTrigger>
             <PopoverContent>

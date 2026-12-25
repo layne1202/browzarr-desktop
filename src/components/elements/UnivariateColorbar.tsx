@@ -349,11 +349,11 @@ export const UnivariateColorbar = ({ width, height, tickCount }: UCBProps) => {
       >
         <button
           type="button"
-          className="px-1.5 py-[3px] text-[10px] font-medium leading-none rounded-md bg-popover/80 hover:bg-accent text-popover-foreground border border-border/80 backdrop-blur-md shadow-xs cursor-pointer transition-all active:scale-95"
+          className="px-1.5 py-[3px] text-[10px] font-medium leading-none rounded-md bg-popover/75 hover:bg-accent text-popover-foreground/85 hover:text-popover-foreground border border-border/70 backdrop-blur-md cursor-pointer transition-all active:scale-95 tabular-nums"
           onClick={handleZeroSym}
           title={zh ? '以 0 为中心对称色标范围 [-max, +max]' : 'Zero-symmetric colorbar [-max, +max]'}
         >
-          {zh ? '±0 对称' : '±0 Sym'}
+          ±0
         </button>
         <button
           type="button"
