@@ -392,12 +392,54 @@ def _close_cached_handle(handle: tuple[nc.Dataset, bytes | None, str | None]) ->
             pass
 
 
+def _detect_unique_inodes(paths: list[str]) -> bool:
+    """
+    Detect virtual/network filesystems (e.g. WinFsp/SSHFS Z:/X:, some exFAT/SMB mounts)
+    where os.stat().st_ino is 0 or shared across distinct files. libhdf5 keys open file
+    handles by (dev, ino) and will silently alias distinct files if multiple are kept open.
+    """
+    sample = paths[:min(4, len(paths))]
+    seen: set[tuple[int, int]] = set()
+    for p in sample:
+        try:
+            st = os.stat(p)
+            if st.st_ino == 0:
+                return False
+            key = (int(st.st_dev), int(st.st_ino))
+            if key in seen:
+                return False
+            seen.add(key)
+        except OSError:
+            return False
+    return True
+
+
 def _get_multi_dataset(entry: dict[str, Any], file_idx: int) -> nc.Dataset:
-    """Lazy LRU opener: keeps at most MULTI_LRU_MAX_OPEN HDF5 handles alive even for 1000+ files."""
+    """
+    Lazy LRU opener for multi-file sessions.
+    - Local filesystems with unique inodes: keeps up to MULTI_LRU_MAX_OPEN (16) HDF5 handles open.
+    - Network/virtual filesystems with st_ino==0 or shared inodes (e.g. WinFsp/SSHFS Z:):
+      strictly closes all existing handles BEFORE opening the next file (max_open = 1),
+      completely preventing libhdf5 inode aliasing while keeping RAM minimal.
+    """
     cache: OrderedDict[int, tuple[nc.Dataset, bytes | None, str | None]] = entry["multiCache"]
     if file_idx in cache:
         cache.move_to_end(file_idx)
         return cache[file_idx][0]
+
+    unique_inodes = entry.get("uniqueInodes", True)
+    if not unique_inodes:
+        # Must close ALL currently open handles on this volume BEFORE opening the next path
+        for old_idx in list(cache.keys()):
+            _close_cached_handle(cache.pop(old_idx))
+        entry["ds"] = None
+        path = entry["paths"][file_idx]
+        ds_item, mem_buf, link_path = _open_nc_unicode_safe(path)
+        ds_item.set_auto_maskandscale(True)
+        cache[file_idx] = (ds_item, mem_buf, link_path)
+        entry["ds"] = ds_item
+        return ds_item
+
     path = entry["paths"][file_idx]
     ds_item, mem_buf, link_path = _open_nc_unicode_safe(path)
     ds_item.set_auto_maskandscale(True)
@@ -406,7 +448,7 @@ def _get_multi_dataset(entry: dict[str, Any], file_idx: int) -> nc.Dataset:
     while len(cache) > MULTI_LRU_MAX_OPEN:
         old_idx, old_handle = cache.popitem(last=False)
         if old_idx == 0:
-            # Keep file 0 (schema reference) warm when possible
+            # Keep file 0 (schema reference) warm when inodes are unique
             cache[old_idx] = old_handle
             cache.move_to_end(old_idx, last=True)
             if len(cache) <= MULTI_LRU_MAX_OPEN:
@@ -414,6 +456,26 @@ def _get_multi_dataset(entry: dict[str, Any], file_idx: int) -> nc.Dataset:
             old_idx, old_handle = cache.popitem(last=False)
         _close_cached_handle(old_handle)
     return ds_item
+
+
+def _get_entry_dataset(entry: dict[str, Any], file_idx: int = 0) -> nc.Dataset:
+    if entry.get("multiCache") is not None:
+        return _get_multi_dataset(entry, file_idx)
+    return entry["ds"]
+
+
+def _get_cached_coord_1d(entry: dict[str, Any], coord_name: str, fallback_len: int) -> np.ndarray:
+    ccache: dict[str, np.ndarray] = entry.setdefault("coordCache", {})
+    if coord_name in ccache:
+        return ccache[coord_name]
+    ds0 = _get_entry_dataset(entry, 0)
+    if coord_name in ds0.variables:
+        arr, _ = _read_single_ds_var(ds0, coord_name, None, None, True)
+        arr = np.asarray(arr, dtype=np.float64).ravel()
+    else:
+        arr = np.arange(fallback_len, dtype=np.float64)
+    ccache[coord_name] = arr
+    return arr
 
 
 def _cleanup_entry_resources(entry: dict[str, Any]) -> None:
@@ -788,12 +850,19 @@ def compute_point_timeseries(
                     "n": len(xa),
                 }
 
-        # Lookup actual coordinate values for display
-        ds0 = _get_multi_dataset(entry, 0)
-        lat_v = float(np.asarray(ds0[dims[lat_ax]][li]).item()) if dims[lat_ax] in ds0.variables else float(li)
-        lon_v = float(np.asarray(ds0[dims[lon_ax]][lo]).item()) if dims[lon_ax] in ds0.variables else float(lo)
-        dep_v = float(np.asarray(ds0[dims[dep_ax]][di]).item()) if (dep_ax >= 0 and di is not None and dims[dep_ax] in ds0.variables) else None
-        dep_u = str(getattr(ds0[dims[dep_ax]], "units", "")) if (dep_ax >= 0 and dims[dep_ax] in ds0.variables) else ""
+        # Lookup actual coordinate values from cached 1D coords (zero extra SSHFS open on Z:)
+        lat_arr = _get_cached_coord_1d(entry, dims[lat_ax], shape[lat_ax])
+        lon_arr = _get_cached_coord_1d(entry, dims[lon_ax], shape[lon_ax])
+        lat_v = float(lat_arr[li]) if li < lat_arr.size else float(li)
+        lon_v = float(lon_arr[lo]) if lo < lon_arr.size else float(lo)
+        if dep_ax >= 0 and di is not None:
+            dep_arr = _get_cached_coord_1d(entry, dims[dep_ax], shape[dep_ax])
+            dep_v = float(dep_arr[di]) if di < dep_arr.size else float(di)
+            dep_meta = entry["metaByName"].get(dims[dep_ax], {})
+            dep_u = str(dep_meta.get("attributes", {}).get("units", ""))
+        else:
+            dep_v = None
+            dep_u = ""
         var_u = str(info.get("attributes", {}).get("units", ""))
 
         res = {
@@ -818,6 +887,140 @@ def compute_point_timeseries(
         ts_cache[cache_key] = res
         while len(ts_cache) > 64:
             ts_cache.popitem(last=False)
+        return res
+
+
+def compute_point_profile(
+    entry: dict[str, Any],
+    var_name: str,
+    lat_idx: int,
+    lon_idx: int,
+    time_idx: int = 0,
+) -> dict[str, Any]:
+    """
+    Extract a single grid-cell vertical depth profile (depth[0..D-1], value[0..D-1])
+    at a chosen timestep. Opens strictly 1 file on multi-file merged datasets and caches
+    results (LRU 64) for instant depth/time inspection.
+    """
+    t0_wall = _time.perf_counter()
+    cache_key = (var_name, int(lat_idx), int(lon_idx), int(time_idx))
+    with entry["lock"]:
+        prof_cache: OrderedDict[Any, dict[str, Any]] = entry.setdefault("profileCache", OrderedDict())
+        if cache_key in prof_cache:
+            prof_cache.move_to_end(cache_key)
+            return prof_cache[cache_key]
+
+        info = entry["metaByName"].get(var_name)
+        if info is None:
+            raise KeyError(f"Unknown variable: {var_name}")
+        dims: list[str] = info["dimensions"]
+        shape: list[int] = info["shape"]
+
+        lat_ax = next((i for i, d in enumerate(dims) if d.lower() in ("lat", "latitude", "y", "nav_lat")), -1)
+        lon_ax = next((i for i, d in enumerate(dims) if d.lower() in ("lon", "longitude", "x", "nav_lon")), -1)
+        dep_ax = next((i for i, d in enumerate(dims) if d.lower() in ("depth", "dep", "lev", "level", "z", "plev", "pressure")), -1)
+        t_ax = next((i for i, d in enumerate(dims) if d.lower() in ("time", "t", "times", "date")), -1)
+
+        if dep_ax < 0:
+            raise ValueError(f"Variable {var_name} has no depth dimension: {dims}")
+        if lat_ax < 0 or lon_ax < 0:
+            raise ValueError(f"Could not detect lat/lon axes for {var_name}: {dims}")
+
+        li = max(0, min(shape[lat_ax] - 1, int(lat_idx)))
+        lo = max(0, min(shape[lon_ax] - 1, int(lon_idx)))
+        n_dep = int(shape[dep_ax])
+
+        multi = entry.get("multi")
+        tdim = multi.get("timeDim") if multi else None
+        t_label = f"#{int(time_idx) + 1}"
+        clamped_t = 0
+
+        if multi and tdim and tdim in dims:
+            records = _get_session_time_records(entry)
+            if not records:
+                raise ValueError("No time records available for multi-file dataset")
+            clamped_t = max(0, min(len(records) - 1, int(time_idx)))
+            rec = records[clamped_t]
+            t_label = rec["label"]
+            ds_i = _get_multi_dataset(entry, rec["fileIdx"])
+            starts = [0] * len(dims)
+            counts = [1] * len(dims)
+            starts[lat_ax] = li
+            starts[lon_ax] = lo
+            starts[dep_ax] = 0
+            counts[dep_ax] = n_dep
+            if t_ax >= 0:
+                starts[t_ax] = rec["localT"]
+            arr, _ = _read_single_ds_var(ds_i, var_name, starts, counts, False)
+        else:
+            ds0 = _get_entry_dataset(entry, 0)
+            starts = [0] * len(dims)
+            counts = [1] * len(dims)
+            starts[lat_ax] = li
+            starts[lon_ax] = lo
+            starts[dep_ax] = 0
+            counts[dep_ax] = n_dep
+            if t_ax >= 0:
+                clamped_t = max(0, min(shape[t_ax] - 1, int(time_idx)))
+                starts[t_ax] = clamped_t
+                t_arr = _get_cached_coord_1d(entry, dims[t_ax], shape[t_ax])
+                t_meta = entry["metaByName"].get(dims[t_ax], {})
+                t_units = str(t_meta.get("attributes", {}).get("units", ""))
+                t_cal = t_meta.get("attributes", {}).get("calendar")
+                if clamped_t < t_arr.size:
+                    parsed = _decode_single_year_month(float(t_arr[clamped_t]), t_units, str(t_cal) if t_cal else None)
+                    t_label = f"{parsed[0]:04d}-{parsed[1]:02d}" if parsed else f"{float(t_arr[clamped_t]):g}"
+            arr, _ = _read_single_ds_var(ds0, var_name, starts, counts, False)
+
+        vals_np = np.asarray(arr, dtype=np.float64).ravel()
+        dep_arr = _get_cached_coord_1d(entry, dims[dep_ax], n_dep)
+        lat_arr = _get_cached_coord_1d(entry, dims[lat_ax], shape[lat_ax])
+        lon_arr = _get_cached_coord_1d(entry, dims[lon_ax], shape[lon_ax])
+
+        depths_out: list[float] = []
+        values_out: list[float | None] = []
+        valid_vals: list[float] = []
+        for k in range(n_dep):
+            dv = float(dep_arr[k]) if k < dep_arr.size else float(k)
+            depths_out.append(round(dv, 3))
+            vv = float(vals_np[k]) if k < vals_np.size else float("nan")
+            if math.isfinite(vv):
+                rv = round(vv, 5)
+                values_out.append(rv)
+                valid_vals.append(vv)
+            else:
+                values_out.append(None)
+
+        dep_meta = entry["metaByName"].get(dims[dep_ax], {})
+        dep_u = str(dep_meta.get("attributes", {}).get("units", ""))
+        var_u = str(info.get("attributes", {}).get("units", ""))
+
+        surface_val = valid_vals[0] if valid_vals else None
+        bottom_val = valid_vals[-1] if valid_vals else None
+        res = {
+            "variable": var_name,
+            "lat": float(lat_arr[li]) if li < lat_arr.size else float(li),
+            "lon": float(lon_arr[lo]) if lo < lon_arr.size else float(lo),
+            "latIdx": li,
+            "lonIdx": lo,
+            "timeIdx": clamped_t,
+            "timeLabel": t_label,
+            "depthUnit": dep_u,
+            "unit": var_u,
+            "depths": depths_out,
+            "values": values_out,
+            "validCount": len(valid_vals),
+            "totalCount": n_dep,
+            "min": round(min(valid_vals), 5) if valid_vals else None,
+            "max": round(max(valid_vals), 5) if valid_vals else None,
+            "mean": round(sum(valid_vals) / len(valid_vals), 5) if valid_vals else None,
+            "surfaceVal": round(surface_val, 5) if surface_val is not None else None,
+            "bottomVal": round(bottom_val, 5) if bottom_val is not None else None,
+            "elapsedMs": round((_time.perf_counter() - t0_wall) * 1000.0, 1),
+        }
+        prof_cache[cache_key] = res
+        while len(prof_cache) > 64:
+            prof_cache.popitem(last=False)
         return res
 
 
@@ -1001,7 +1204,11 @@ def compute_temporal_field(
         min_v = float(np.nanmin(finite)) if finite.size else 0.0
         max_v = float(np.nanmax(finite)) if finite.size else 1.0
         ds0 = _get_multi_dataset(entry, 0)
-        dep_v = float(np.asarray(ds0[dims[dep_ax]][di]).item()) if (dep_ax >= 0 and di is not None and dims[dep_ax] in ds0.variables) else None
+        if dep_ax >= 0 and di is not None:
+            dep_arr = _get_cached_coord_1d(entry, dims[dep_ax], shape[dep_ax])
+            dep_v = float(dep_arr[di]) if di < dep_arr.size else None
+        else:
+            dep_v = None
 
         meta = {
             "mode": mode,
@@ -1132,6 +1339,20 @@ class SessionStore:
         combined_name = f"{os.path.basename(paths[0])} (+{len(paths) - 1} files)"
         sid = secrets.token_hex(16)
 
+        # Detect virtual/network mounts (e.g. WinFsp/SSHFS Z:) where st_ino==0 causes HDF5 aliasing
+        unique_inodes = _detect_unique_inodes(paths)
+
+        # Pre-cache 1D non-time coordinates (lat, lon, depth, etc.) from paths[0] while open
+        coord_cache: dict[str, np.ndarray] = {}
+        for m in full_meta:
+            vname = m["name"]
+            if len(m["shape"]) == 1 and vname != time_dim_name and vname in ref_ds.variables:
+                try:
+                    c_arr, _ = _read_single_ds_var(ref_ds, vname, None, None, True)
+                    coord_cache[vname] = np.asarray(c_arr, dtype=np.float64).ravel()
+                except Exception:
+                    pass
+
         cache: OrderedDict[int, tuple[nc.Dataset, bytes | None, str | None]] = OrderedDict()
         cache[0] = (ref_ds, ref_mem, ref_link)
 
@@ -1143,6 +1364,8 @@ class SessionStore:
             "memBuf": None,
             "linkPath": None,
             "multiCache": cache,
+            "uniqueInodes": unique_inodes,
+            "coordCache": coord_cache,
             "multi": {
                 "timeDim": time_dim_name,
                 "offsets": time_offsets,
@@ -1363,19 +1586,22 @@ def read_var_array_binary(entry: dict[str, Any], var_path: str, starts: list[int
                 # O(1) index jump directly to overlapping file range instead of scanning all files!
                 i_lo = max(0, min(n_files - 1, t_start // max(1, t_per_file)))
                 i_hi = max(i_lo, min(n_files - 1, max(0, t_end - 1) // max(1, t_per_file)))
-                # Exact filename-derived time coordinate (zero 31-day extrapolation drift, <2ms even for 1,512 files!)
-                if is_coord_full and var_path == tdim and n_files > 64:
+                # Exact filename-derived time coordinate whenever all files carry valid dates
+                # (zero 31-day drift, <2ms even for 12 or 1,512 files on slow SSHFS Z: mounts!)
+                if is_coord_full and var_path == tdim and t_per_file == 1:
                     recs = _get_session_time_records(entry)
-                    if len(recs) == total_t:
+                    dates_list = multi.get("fileDates") or []
+                    if len(recs) == total_t and len(dates_list) == n_files and all(d is not None for d in dates_list):
                         arr = np.asarray([r["cfNum"] for r in recs], dtype=np.float64)
-                        return arr, "float64", [int(s) for s in arr.shape]
-                    ds0 = _get_multi_dataset(entry, 0)
-                    ds1 = _get_multi_dataset(entry, 1)
-                    t0, _ = _read_single_ds_var(ds0, var_path, None, None, True)
-                    t1, _ = _read_single_ds_var(ds1, var_path, None, None, True)
-                    step = float(t1[0] - t0[0]) if (t0.size and t1.size) else 30.0
-                    arr = float(t0[0]) + np.arange(total_t, dtype=np.float64) * (step / max(1, t_per_file))
-                    return np.ascontiguousarray(arr, dtype=np.float64), "float64", [int(s) for s in arr.shape]
+                        return np.ascontiguousarray(arr, dtype=np.float64), "float64", [int(s) for s in arr.shape]
+                    if n_files > 64:
+                        ds0 = _get_multi_dataset(entry, 0)
+                        t0, _ = _read_single_ds_var(ds0, var_path, None, None, True)
+                        ds1 = _get_multi_dataset(entry, 1)
+                        t1, _ = _read_single_ds_var(ds1, var_path, None, None, True)
+                        step = float(t1[0] - t0[0]) if (t0.size and t1.size) else 30.0
+                        arr = float(t0[0]) + np.arange(total_t, dtype=np.float64) * (step / max(1, t_per_file))
+                        return np.ascontiguousarray(arr, dtype=np.float64), "float64", [int(s) for s in arr.shape]
 
                 chunks = []
                 out_dtype: Any = np.float32
@@ -1397,7 +1623,12 @@ def read_var_array_binary(entry: dict[str, Any], var_path: str, starts: list[int
                     arr = np.ascontiguousarray(arr, dtype=out_dtype)
                     return arr, ("float64" if out_dtype == np.float64 else "float32"), [int(s) for s in arr.shape]
 
-        arr, target_dtype = _read_single_ds_var(entry["ds"], var_path, starts, counts, is_coord_full)
+        # Fast cached return for non-time 1D coordinates on multi-file sessions
+        if is_coord_full and entry.get("coordCache") and var_path in entry["coordCache"]:
+            arr = np.ascontiguousarray(entry["coordCache"][var_path], dtype=np.float64)
+            return arr, "float64", [int(s) for s in arr.shape]
+
+        arr, target_dtype = _read_single_ds_var(_get_entry_dataset(entry, 0), var_path, starts, counts, is_coord_full)
         arr = np.ascontiguousarray(arr)
         shape = [int(s) for s in arr.shape]
         dtype_name = "float64" if target_dtype == np.float64 else "float32"
@@ -1545,7 +1776,7 @@ class BrowzarrHandler(BaseHTTPRequestHandler):
                 cached = entry["metaByName"].get(var_name)
                 if cached is None:
                     with entry["lock"]:
-                        cached = collect_var_info(entry["ds"], var_name)
+                        cached = collect_var_info(_get_entry_dataset(entry, 0), var_name)
                     entry["metaByName"][var_name] = cached
                 self._send_json(HTTPStatus.OK, {"ok": True, "info": cached})
                 return
@@ -1587,6 +1818,18 @@ class BrowzarrHandler(BaseHTTPRequestHandler):
                     int(body["yearStart"]) if body.get("yearStart") is not None else None,
                     int(body["yearEnd"]) if body.get("yearEnd") is not None else None,
                     int(body.get("stride", 1)),
+                )
+                self._send_json(HTTPStatus.OK, {"ok": True, **res})
+                return
+
+            if path == "/api/nc/point_profile":
+                entry = store.get(body["sessionId"])
+                res = compute_point_profile(
+                    entry,
+                    str(body["variable"]),
+                    int(body.get("latIdx", 0)),
+                    int(body.get("lonIdx", 0)),
+                    int(body.get("timeIdx", 0)),
                 )
                 self._send_json(HTTPStatus.OK, {"ok": True, **res})
                 return

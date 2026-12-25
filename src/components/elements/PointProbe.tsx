@@ -2,12 +2,15 @@
 
 import React, { useState } from "react";
 import { useShallow } from "zustand/shallow";
-import { Copy, Check, Pin, X } from "lucide-react";
+import { Copy, Check, Pin, X, TrendingUp, Layers } from "lucide-react";
 import { usePlotStore } from "@/stores/PlotStore";
 import { useGlobalStore } from "@/stores/GlobalStore";
+import { useZarrStore } from "@/stores/ZarrStore";
 import { useLanguageStore } from "@/lib/i18n";
 import { getBasinLabel } from "@/lib/oceanBasins";
 import { applyUnitConversion, formatConvertedUnit } from "@/lib/unitConversion";
+import { detectVolumeAxisLayout } from "@/lib/axisOrientation";
+import { useAxisIndices } from "@/hooks";
 
 function fmtDeg(val: number, pos: string, neg: string): string {
   const dir = val >= 0 ? pos : neg;
@@ -24,18 +27,43 @@ function fmtDimLabel(label: string): string {
 
 export const PointProbe = () => {
   const zh = useLanguageStore((s) => s.language === "zh");
-  const borderCompatible = useGlobalStore((s) => s.borderCompatible);
-  const { probeInfo, probePinned, unitConversion, layerBarVisible, setProbePinned, setProbeInfo } = usePlotStore(
+  const { borderCompatible, dimNames, dimUnits } = useGlobalStore(
+    useShallow((s) => ({
+      borderCompatible: s.borderCompatible,
+      dimNames: s.dimNames,
+      dimUnits: s.dimUnits,
+    }))
+  );
+  const ncModule = useZarrStore((s) => s.ncModule);
+  const { zIdx } = useAxisIndices();
+  const { probeInfo, probePinned, unitConversion, layerBarVisible, multiFileInfo, setProbePinned, setProbeInfo, setShowOceanPanel, setOceanPanelTab } = usePlotStore(
     useShallow((s) => ({
       probeInfo: s.probeInfo,
       probePinned: s.probePinned,
       unitConversion: s.unitConversion,
       layerBarVisible: s.layerBarVisible,
+      multiFileInfo: s.multiFileInfo,
       setProbePinned: s.setProbePinned,
       setProbeInfo: s.setProbeInfo,
+      setShowOceanPanel: s.setShowOceanPanel,
+      setOceanPanelTab: s.setOceanPanelTab,
     }))
   );
+  const isDepthZ = detectVolumeAxisLayout(dimNames[zIdx], dimUnits[zIdx]) === "depth";
+  const canQuickTs = Boolean(ncModule?.isNative && multiFileInfo && multiFileInfo.fileCount > 1 && multiFileInfo.timeDim);
+  const canQuickProf = Boolean(ncModule?.isNative && isDepthZ);
   const [copied, setCopied] = useState(false);
+
+  const openGridMode = (mode: "multiTs" | "pointProfile") => {
+    if (!probeInfo) return;
+    setOceanPanelTab("basins");
+    setShowOceanPanel(true);
+    window.dispatchEvent(
+      new CustomEvent("pelagic:open-grid-analysis", {
+        detail: { mode, lat: probeInfo.lat, lon: probeInfo.lon },
+      })
+    );
+  };
 
   if (!probeInfo) return null;
 
@@ -97,6 +125,33 @@ export const PointProbe = () => {
       >
         {copied ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
       </button>
+      {probePinned && (canQuickTs || canQuickProf) && (
+        <>
+          <span className="h-3 w-px bg-border/80" />
+          {canQuickTs && (
+            <button
+              type="button"
+              onClick={() => openGridMode("multiTs")}
+              title={zh ? "提取当前格点与深度层的时间序列" : "Extract time series at this grid point"}
+              className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 px-2 py-0.5 text-[10px] font-medium cursor-pointer transition-colors"
+            >
+              <TrendingUp className="size-3" />
+              {zh ? "序列" : "TS"}
+            </button>
+          )}
+          {canQuickProf && (
+            <button
+              type="button"
+              onClick={() => openGridMode("pointProfile")}
+              title={zh ? "提取当前格点与时间步的垂直深度廓线" : "Extract depth profile at this grid point"}
+              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 px-2 py-0.5 text-[10px] font-medium cursor-pointer transition-colors"
+            >
+              <Layers className="size-3" />
+              {zh ? "廓线" : "Profile"}
+            </button>
+          )}
+        </>
+      )}
       {probePinned && (
         <button
           type="button"

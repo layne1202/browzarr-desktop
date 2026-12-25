@@ -221,6 +221,56 @@ function addRecentFile(filePath) {
   buildAppMenu();
 }
 
+let backendTempDir = null;
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e && e.code === "EPERM";
+  }
+}
+
+function getBackendTempBase() {
+  // Prefer a folder next to the executable (keeps extraction off C: when installed on E:/D:),
+  // falling back to OS temp under a dedicated pelagic_pyi directory.
+  if (app.isPackaged && process.platform === "win32") {
+    const appTmp = path.join(path.dirname(process.execPath), "_pyi_tmp");
+    try {
+      fs.mkdirSync(appTmp, { recursive: true });
+      const probe = path.join(appTmp, `.w_${process.pid}`);
+      fs.writeFileSync(probe, "");
+      fs.unlinkSync(probe);
+      return appTmp;
+    } catch {
+      // Program Files / read-only install dir: fall back to user temp
+    }
+  }
+  const fallback = path.join(app.getPath("temp"), "pelagic_pyi");
+  try {
+    fs.mkdirSync(fallback, { recursive: true });
+  } catch {}
+  return fallback;
+}
+
+function cleanupStaleBackendTemps(baseDir) {
+  try {
+    if (!baseDir || !fs.existsSync(baseDir)) return;
+    for (const name of fs.readdirSync(baseDir)) {
+      const m = /^p_(\d+)$/.exec(name);
+      if (!m) continue;
+      const ownerPid = Number(m[1]);
+      if (ownerPid !== process.pid && !isPidAlive(ownerPid)) {
+        try {
+          fs.rmSync(path.join(baseDir, name), { recursive: true, force: true });
+        } catch {}
+      }
+    }
+  } catch {}
+}
+
 function startBackend() {
   return new Promise((resolvePromise, rejectPromise) => {
     const { outDir, bundledBin, serverPy } = getBackendPaths();
@@ -244,9 +294,23 @@ function startBackend() {
       return;
     }
 
+    const tempBase = getBackendTempBase();
+    cleanupStaleBackendTemps(tempBase);
+    backendTempDir = path.join(tempBase, `p_${process.pid}`);
+    try {
+      fs.mkdirSync(backendTempDir, { recursive: true });
+    } catch {}
+
+    const childEnv = { ...process.env };
+    if (process.platform === "win32" && backendTempDir) {
+      childEnv.TEMP = backendTempDir;
+      childEnv.TMP = backendTempDir;
+    }
+
     const proc = spawn(cmd, args, {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      env: childEnv,
     });
     backendProc = proc;
 
@@ -296,19 +360,30 @@ function startBackend() {
 }
 
 function stopBackend() {
-  if (!backendProc) return;
-  const pid = backendProc.pid;
+  const proc = backendProc;
+  const pid = proc?.pid;
+  const tmpDir = backendTempDir;
   backendProc = null;
-  if (!pid) return;
-  try {
-    if (process.platform === "win32") {
-      // Kill PyInstaller onefile bootloader + child nc_server.exe tree cleanly
-      spawn("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true, stdio: "ignore" });
-    } else {
-      process.kill(pid);
+  backendTempDir = null;
+  if (pid) {
+    try {
+      if (process.platform === "win32") {
+        // Kill PyInstaller onefile bootloader + child nc_server.exe tree cleanly
+        const killer = spawn("taskkill", ["/F", "/T", "/PID", String(pid)], { windowsHide: true, stdio: "ignore" });
+        if (tmpDir) {
+          killer.once("exit", () => {
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+          });
+        }
+      } else {
+        process.kill(pid);
+      }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
+  }
+  if (tmpDir && process.platform !== "win32") {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
 }
 

@@ -153,6 +153,43 @@ export class NativeNetCDFClient {
     };
   }
 
+  async getPointProfile(params: {
+    variable: string;
+    latIdx: number;
+    lonIdx: number;
+    timeIdx?: number;
+  }) {
+    if (this.closed) throw new Error('Dataset session is already closed');
+    const res = await fetch('/api/nc/point_profile', {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ sessionId: this.sessionId, ...params }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) throw new Error(json.error || `point_profile failed (${res.status})`);
+    return json as {
+      variable: string;
+      lat: number;
+      lon: number;
+      latIdx: number;
+      lonIdx: number;
+      timeIdx: number;
+      timeLabel: string;
+      depthUnit: string;
+      unit: string;
+      depths: number[];
+      values: (number | null)[];
+      validCount: number;
+      totalCount: number;
+      min: number | null;
+      max: number | null;
+      mean: number | null;
+      surfaceVal: number | null;
+      bottomVal: number | null;
+      elapsedMs: number;
+    };
+  }
+
   async getTemporalField(params: {
     variable: string;
     mode: string;
