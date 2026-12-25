@@ -217,7 +217,10 @@ function createWindow(initialFile = null) {
     return { action: "deny" };
   });
 
-  const url = `http://127.0.0.1:${backendPort}/`;
+  const isNcInit = initialFile && !BZPROJ_EXT_RE.test(initialFile);
+  const url = isNcInit
+    ? `http://127.0.0.1:${backendPort}/?nativeFile=${encodeURIComponent(initialFile)}`
+    : `http://127.0.0.1:${backendPort}/`;
   win.loadURL(url);
   win.maximize();
   win.show();
@@ -233,7 +236,7 @@ function createWindow(initialFile = null) {
         }
       } else {
         addRecentFile(initialFile);
-        win.webContents.send("browzarr:open-file", initialFile);
+        win.setTitle(`${path.basename(initialFile)} — Browzarr`);
       }
     }
   });
@@ -396,11 +399,11 @@ function buildAppMenu() {
       label: "帮助(&H)",
       submenu: [
         {
-          label: "本仓库 GitHub (layne1202/browzarr-desktop)",
+          label: "本仓库 GitHub",
           click: () => shell.openExternal("https://github.com/layne1202/browzarr-desktop"),
         },
         {
-          label: "原始上游仓库 (EarthyScience/Browzarr)",
+          label: "原始上游仓库",
           click: () => shell.openExternal("https://github.com/EarthyScience/Browzarr"),
         },
         {
@@ -425,10 +428,6 @@ function buildAppMenu() {
           },
         },
       ],
-    },
-    {
-      label: "合著者：layne1202",
-      click: () => shell.openExternal("https://github.com/layne1202/browzarr-desktop"),
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));

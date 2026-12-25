@@ -2,6 +2,31 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const apiToken = ipcRenderer.sendSync("browzarr:get-token");
 
+// Buffer early IPC open events arriving before React mounts StoreInitializer
+const pending = {
+  file: [],
+  multi: [],
+  project: [],
+};
+const listeners = {
+  file: new Set(),
+  multi: new Set(),
+  project: new Set(),
+};
+
+ipcRenderer.on("browzarr:open-file", (_event, filePath) => {
+  if (listeners.file.size === 0) pending.file.push(filePath);
+  else listeners.file.forEach((cb) => cb(filePath));
+});
+ipcRenderer.on("browzarr:open-multi", (_event, filePaths) => {
+  if (listeners.multi.size === 0) pending.multi.push(filePaths);
+  else listeners.multi.forEach((cb) => cb(filePaths));
+});
+ipcRenderer.on("browzarr:open-project", (_event, content, filePath) => {
+  if (listeners.project.size === 0) pending.project.push([content, filePath]);
+  else listeners.project.forEach((cb) => cb(content, filePath));
+});
+
 contextBridge.exposeInMainWorld("browzarrDesktop", {
   isDesktop: true,
   platform: process.platform,
@@ -13,21 +38,24 @@ contextBridge.exposeInMainWorld("browzarrDesktop", {
   setTitle: (title) => ipcRenderer.send("browzarr:set-title", String(title || "Browzarr")),
   onOpenFile: (callback) => {
     if (typeof callback !== "function") return () => {};
-    const handler = (_event, filePath) => callback(filePath);
-    ipcRenderer.on("browzarr:open-file", handler);
-    return () => ipcRenderer.removeListener("browzarr:open-file", handler);
+    listeners.file.add(callback);
+    while (pending.file.length) callback(pending.file.shift());
+    return () => listeners.file.delete(callback);
   },
   onOpenMultiFiles: (callback) => {
     if (typeof callback !== "function") return () => {};
-    const handler = (_event, filePaths) => callback(filePaths);
-    ipcRenderer.on("browzarr:open-multi", handler);
-    return () => ipcRenderer.removeListener("browzarr:open-multi", handler);
+    listeners.multi.add(callback);
+    while (pending.multi.length) callback(pending.multi.shift());
+    return () => listeners.multi.delete(callback);
   },
   onOpenProject: (callback) => {
     if (typeof callback !== "function") return () => {};
-    const handler = (_event, content, filePath) => callback(content, filePath);
-    ipcRenderer.on("browzarr:open-project", handler);
-    return () => ipcRenderer.removeListener("browzarr:open-project", handler);
+    listeners.project.add(callback);
+    while (pending.project.length) {
+      const [content, fp] = pending.project.shift();
+      callback(content, fp);
+    }
+    return () => listeners.project.delete(callback);
   },
   onTriggerSaveProject: (callback) => {
     if (typeof callback !== "function") return () => {};
