@@ -30,7 +30,7 @@ export const FeedbackModal: React.FC = () => {
 
   if (!open || typeof document === "undefined") return null;
 
-  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.10.4";
+  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.10.5";
   const bridge = (window as any).browzarrDesktop;
 
   const handleSubmit = async (e: React.FormEvent) => {
