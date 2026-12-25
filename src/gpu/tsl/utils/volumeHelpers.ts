@@ -153,11 +153,13 @@ export const isMissing = (d: any, isNan: any) => isNan.or(abs(d.sub(u.fillValue)
 export const colorTexel = (d: any, biVal: any, isNan: any, accumColor: any, alphaAcc: any ) => {
     isNan.assign(isMissing(d, isNan));
     If(isNan, () => {
-        // Decoupled volume NaN opacity: keeps Sphere/Flat land opaque gray while
-        // preventing solid gray NaN pillars from blocking the 3D volume interior.
+        // Refined 3D Volume NaN aesthetics: calm matte architectural slate tint
+        // with softer ray-accumulated translucency so continents read crisply
+        // without creating glaring chalk-white walls that block ocean depth.
         If(u.volumeNanAlpha.greaterThan(0.0), () => {
-            const nanA = pow(u.volumeNanAlpha, 5.0);
-            accumColor.addAssign(float(1.0).sub(alphaAcc).mul(nanA).mul(u.nanColor));
+            const nanA = pow(u.volumeNanAlpha, 4.2).mul(0.45);
+            const nanTint = u.nanColor.mul(0.84);
+            accumColor.addAssign(float(1.0).sub(alphaAcc).mul(nanA).mul(nanTint));
             alphaAcc.addAssign(nanA);
         });
     }).Else(() => {

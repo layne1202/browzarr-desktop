@@ -122,8 +122,8 @@ export const createOrthoSliceMaterial = (axis: 'x' | 'y' | 'z') => {
             const s = sampleDepthInterp(texCoord);
             const missing = isMissing(s.val, s.isNan);
             If(missing, () => {
-                // Match 3D volume NaN visibility so slice planes never create opaque walls or depth holes inside the cube
-                outColor.assign(vec4(u.nanColor, u.volumeNanAlpha));
+                // Match refined 3D volume NaN slate tint & soft translucency
+                outColor.assign(vec4(u.nanColor.mul(0.84), u.volumeNanAlpha.mul(0.55)));
             }).Else(() => {
                 const scaled = clamp(h.rescaler(s.val).mul(u.cScale).add(u.cOffset), 0.0, 0.995);
                 outColor.assign(vec4(u.cmap.sample(vec2(scaled, 0.5)).rgb, 1.0));

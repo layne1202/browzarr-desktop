@@ -156,7 +156,7 @@ function createIrregularUV(
 	texture.minFilter = THREE.NearestFilter;
 	texture.wrapS = THREE.ClampToEdgeWrapping;
 	texture.wrapT = THREE.ClampToEdgeWrapping;
-    texture.flipY = flipY;
+    texture.flipY = false;
     texture.needsUpdate = true;
     const prevBorders = useGlobalStore.getState().remapBorders;
     if (prevBorders && prevBorders !== texture) prevBorders.dispose();
@@ -310,16 +310,23 @@ export function reproject(resolution: number = 360){
 	const insufficientCRS = !nativeCRS || !destCRS
     if (remapTexture) remapTexture.dispose();
     if (plotType == 'sphere' || plotType == 'volume' || plotType == 'point-cloud') {
-        // Switching from a reprojected FlatMap leaves axisDimArrays in meters and remapBorders
-        // from createIrregularUV set; restore geographic degrees & clear remapBorders before
-        // rendering 3D Sphere, Volume, or Point Cloud (fixes coastline offset in Point Cloud!).
+        // Switching from a reprojected FlatMap leaves axisDimArrays in meters and shape.y at projection aspect;
+        // restore geographic degrees & true data aspect before building irregular remapBorders for Volume/PointCloud.
         if (remapBorders) remapBorders.dispose();
+        const curShape = useGlobalStore.getState().shape;
+        const { dataShape } = useGlobalStore.getState();
+        const nyRaw = dataShape.length >= 2 ? dataShape[dataShape.length - 2] : 0;
+        const nxRaw = dataShape.length >= 2 ? dataShape[dataShape.length - 1] : 0;
+        const restoredShape = (nyRaw > 0 && nxRaw > 0)
+            ? new THREE.Vector3(2, (nyRaw / nxRaw) * 2, curShape.z)
+            : curShape;
         useGlobalStore.setState({
             remapTexture: undefined,
             remapBorders: undefined,
             axisDimArrays: dimArrays,
             axisDimUnits: dimUnits,
             axisDimNames: dimNames,
+            shape: restoredShape,
         });
     } else {
         useGlobalStore.setState({
@@ -329,8 +336,9 @@ export function reproject(resolution: number = 360){
     if (!borderCompatible) return;
     if (!xArray || !yArray || xArray.length < 2 || yArray.length < 2) return;
 	if (insufficientCRS || plotType == 'sphere' || plotType == 'volume' || plotType == 'point-cloud'){
-		// Only sphere builds createInverseUV for irregular grids.
-		if (plotType == 'sphere') handleIrregularGrid()
+		// Build inverse UV for Sphere and forward/inverse remapBorders for non-uniform grids in Volume & PointCloud
+		// (fixes ~12° coastline vs NaN landmass drift on Mercator-stretched grids like GLOBAL_DO).
+		handleIrregularGrid();
 		return;
 	}
     if (!checkProjString(destCRS) || !checkProjString(nativeCRS)) return;

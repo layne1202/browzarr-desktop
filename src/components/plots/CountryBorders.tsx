@@ -2,7 +2,7 @@
 import { useAnalysisStore } from '@/stores/AnalysisStore';
 import { useGlobalStore } from '@/stores/GlobalStore';
 import { usePlotStore } from '@/stores/PlotStore';
-import { useDimAxis, useAxisIndices } from '@/hooks';
+import { useGeoDimAxis, useAxisIndices } from '@/hooks';
 import { detectVolumeAxisLayout } from '@/lib/axisOrientation';
 import { useFrame } from '@react-three/fiber';
 import proj4, { Converter } from 'proj4';
@@ -41,12 +41,13 @@ function Reproject([x, y] : [number, number], xBounds: [number, number], yBounds
     }
     newX = (newX-xBounds[0])/(xBounds[1]-xBounds[0]);
     newY = (newY-yBounds[0])/(yBounds[1]-yBounds[0]);
-    newY = (flipY && (remapBorders && !remapTexture)) ? 1 - newY : newY;  // Don't flip after reprojection when using irregular grid
-    // newY = 1-newY
+    newY = (flipY && !remapBorders) ? 1 - newY : newY;
     if (remapBorders && !remapTexture){
         const [newV, _valid] = sampleCRS(remapBorders, newX, newY)
         newX = newV.x;
-        newY = newV.y;
+        // ySpace inside createIrregularUV is always ascending [yMin..yMax];
+        // DataCube flips vertically via group scale.y=-1 when flipY=true.
+        newY = flipY ? 1 - newV.y : newV.y;
     }
     newX -= 0.5
     newX *= 2;
@@ -76,11 +77,14 @@ function Borders({features}:{features: any}){
     const { plotType, nativeCRS, destCRS } = usePlotStore(useShallow(s => ({
         plotType:s.plotType, nativeCRS:s.nativeCRS, destCRS:s.destCRS
     })))
-    const {axisDimArrays, remapTexture } = useGlobalStore(useShallow(s => ({
-        axisDimArrays:s.axisDimArrays, remapTexture:s.remapTexture
+    const {remapTexture, remapBorders, flipY} = useGlobalStore(useShallow(s => ({
+        remapTexture:s.remapTexture, remapBorders:s.remapBorders, flipY:s.flipY
     })))
-    const {xArray, yArray} = useDimAxis()
+    const {xArray, yArray} = useGeoDimAxis()
     const [xBounds, yBounds] = useMemo(()=>{ 
+        if (!xArray?.length || !yArray?.length || xArray.length < 2 || yArray.length < 2) {
+            return [[-180, 180] as [number, number], [-90, 90] as [number, number]]
+        }
         const minX = xArray[0]
         const maxX = xArray.at(-1) as number
 		const minY = yArray[0]
@@ -88,7 +92,7 @@ function Borders({features}:{features: any}){
         const dx = (maxX - minX) / (xArray.length - 1) / 2  // Pad by half a cell to match shader bounds (useCoordBounds)
         const dy = (maxY - minY) / (yArray.length - 1) / 2
         return [[minX - dx, maxX + dx] as [number, number], [minY - dy, maxY + dy] as [number, number]]
-    },[axisDimArrays, xArray, yArray ])
+    },[xArray, yArray])
     const spherize = plotType ==='sphere'
     function toXYZ(lon: number, lat: number){
         const [x, y, z] = spherize
@@ -154,7 +158,7 @@ function Borders({features}:{features: any}){
         }
         return lines;
     });
-    }, [features, spherize, xBounds, remapTexture, yBounds, proj]);
+    }, [features, spherize, xBounds, remapTexture, remapBorders, flipY, yBounds, proj]);
 
     const lines = useMemo(() => {
         const results: any[] = []
