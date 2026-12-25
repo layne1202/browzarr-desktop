@@ -309,10 +309,10 @@ export function reproject(resolution: number = 360){
     }
 	const insufficientCRS = !nativeCRS || !destCRS
     if (remapTexture) remapTexture.dispose();
-    if (plotType == 'sphere' || plotType == 'volume') {
+    if (plotType == 'sphere' || plotType == 'volume' || plotType == 'point-cloud') {
         // Switching from a reprojected FlatMap leaves axisDimArrays in meters and remapBorders
         // from createIrregularUV set; restore geographic degrees & clear remapBorders before
-        // rendering 3D Sphere or 3D Volume!
+        // rendering 3D Sphere, Volume, or Point Cloud (fixes coastline offset in Point Cloud!).
         if (remapBorders) remapBorders.dispose();
         useGlobalStore.setState({
             remapTexture: undefined,
@@ -328,8 +328,8 @@ export function reproject(resolution: number = 360){
     }
     if (!borderCompatible) return;
     if (!xArray || !yArray || xArray.length < 2 || yArray.length < 2) return;
-	if (insufficientCRS || plotType == 'sphere' || plotType == 'volume'){
-		// If sphere/volume, only sphere builds createInverseUV for irregular grids.
+	if (insufficientCRS || plotType == 'sphere' || plotType == 'volume' || plotType == 'point-cloud'){
+		// Only sphere builds createInverseUV for irregular grids.
 		if (plotType == 'sphere') handleIrregularGrid()
 		return;
 	}

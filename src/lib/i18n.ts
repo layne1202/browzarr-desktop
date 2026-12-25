@@ -687,6 +687,7 @@ export const useLanguageStore = create<LanguageState>((set, get) => ({
         // ignore storage errors
       }
       document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+      (window as any).browzarrDesktop?.setLanguage?.(lang);
     }
   },
   toggleLanguage: () => {
@@ -708,6 +709,7 @@ export const useLanguageStore = create<LanguageState>((set, get) => ({
     }
     set({ language: lang });
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    (window as any).browzarrDesktop?.setLanguage?.(lang);
   },
 }));
 

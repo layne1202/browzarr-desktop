@@ -82,7 +82,8 @@ export function performFullReset(): void {
     sliceDragLabel: null,
     showVectorOverlay: false,
     exportBbox: null,
-    // Default central meridian & trigger smooth camera reset
+    // Default borders off, central meridian (160°E) & trigger smooth reveal camera reset
+    showBorders: false,
     centralLon: DEFAULT_CENTRAL_LON,
     resetCamera: !plot.resetCamera,
   });

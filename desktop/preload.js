@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld("browzarrDesktop", {
   openProjectDialog: () => ipcRenderer.invoke("browzarr:open-project-dialog"),
   saveFileDialog: (opts) => ipcRenderer.invoke("browzarr:save-file-dialog", opts),
   setTitle: (title) => ipcRenderer.send("browzarr:set-title", String(title || "Pelagic")),
+  setLanguage: (lang) => ipcRenderer.send("pelagic:set-lang", lang === "en" ? "en" : "zh"),
   onOpenFile: (callback) => {
     if (typeof callback !== "function") return () => {};
     listeners.file.add(callback);

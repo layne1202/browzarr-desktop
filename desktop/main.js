@@ -442,7 +442,10 @@ function openFileInApp(filePath) {
   }
 }
 
+let currentLang = "zh";
+
 function buildAppMenu() {
+  const en = currentLang === "en";
   const recents = readRecentFiles();
   const recentItems = recents.length
     ? [
@@ -452,7 +455,7 @@ function buildAppMenu() {
         })),
         { type: "separator" },
         {
-          label: "清空最近记录",
+          label: en ? "Clear Recent Files" : "清空最近记录",
           click: () => {
             try {
               fs.unlinkSync(RECENT_FILE);
@@ -463,29 +466,29 @@ function buildAppMenu() {
           },
         },
       ]
-    : [{ label: "（无）", enabled: false }];
+    : [{ label: en ? "(None)" : "（无）", enabled: false }];
 
   const template = [
     {
-      label: "文件(&F)",
+      label: en ? "File(&F)" : "文件(&F)",
       submenu: [
         {
-          label: "打开 NetCDF 文件(&O)...",
+          label: en ? "Open NetCDF File(&O)..." : "打开 NetCDF 文件(&O)...",
           accelerator: "CmdOrCtrl+O",
           click: () => promptOpenFile(),
         },
         {
-          label: "多文件合并时间维(&M)...",
+          label: en ? "Merge Multi-File Time Series(&M)..." : "多文件合并时间维(&M)...",
           accelerator: "CmdOrCtrl+Shift+O",
           click: () => promptOpenMultiFiles(),
         },
         { type: "separator" },
         {
-          label: "打开工程 (.bzproj)...",
+          label: en ? "Open Project (.bzproj)..." : "打开工程 (.bzproj)...",
           click: () => promptOpenProject(),
         },
         {
-          label: "保存工程 (.bzproj)...",
+          label: en ? "Save Project (.bzproj)..." : "保存工程 (.bzproj)...",
           accelerator: "CmdOrCtrl+S",
           click: () => {
             const win = BrowserWindow.getFocusedWindow() || windows.values().next().value;
@@ -494,73 +497,72 @@ function buildAppMenu() {
         },
         { type: "separator" },
         {
-          label: "新建窗口(&N)",
+          label: en ? "New Window(&N)" : "新建窗口(&N)",
           accelerator: "CmdOrCtrl+N",
           click: () => createWindow(null),
         },
         {
-          label: "最近打开",
+          label: en ? "Open Recent" : "最近打开",
           submenu: recentItems,
         },
         { type: "separator" },
         {
-          label: "退出(&Q)",
+          label: en ? "Quit(&Q)" : "退出(&Q)",
           accelerator: process.platform === "darwin" ? "Cmd+Q" : "Alt+F4",
           role: "quit",
         },
       ],
     },
     {
-      label: "视图(&V)",
+      label: en ? "View(&V)" : "视图(&V)",
       submenu: [
-        { label: "球面地球", click: () => sendAction("view-sphere") },
-        { label: "平面地图", click: () => sendAction("view-flat") },
-        { label: "3D 体渲染", click: () => sendAction("view-volume") },
+        { label: en ? "Sphere Globe" : "球面地球", click: () => sendAction("view-sphere") },
+        { label: en ? "Flat Map" : "平面地图", click: () => sendAction("view-flat") },
+        { label: en ? "3D Volume" : "3D 体渲染", click: () => sendAction("view-volume") },
         { type: "separator" },
-        { label: "刷新", accelerator: "CmdOrCtrl+R", role: "reload" },
-        { label: "强制刷新", accelerator: "CmdOrCtrl+Shift+R", role: "forceReload" },
-        { label: "开发者工具", accelerator: process.platform === "darwin" ? "Alt+Cmd+I" : "F12", role: "toggleDevTools" },
+        { label: en ? "Reload" : "刷新", accelerator: "CmdOrCtrl+R", role: "reload" },
+        { label: en ? "Force Reload" : "强制刷新", accelerator: "CmdOrCtrl+Shift+R", role: "forceReload" },
+        { label: en ? "Developer Tools" : "开发者工具", accelerator: process.platform === "darwin" ? "Alt+Cmd+I" : "F12", role: "toggleDevTools" },
         { type: "separator" },
-        { label: "实际大小", role: "resetZoom" },
-        { label: "放大", role: "zoomIn" },
-        { label: "缩小", role: "zoomOut" },
+        { label: en ? "Actual Size" : "实际大小", role: "resetZoom" },
+        { label: en ? "Zoom In" : "放大", role: "zoomIn" },
+        { label: en ? "Zoom Out" : "缩小", role: "zoomOut" },
         { type: "separator" },
-        { label: "全屏", accelerator: process.platform === "darwin" ? "Ctrl+Cmd+F" : "F11", role: "togglefullscreen" },
+        { label: en ? "Toggle Full Screen" : "全屏", accelerator: process.platform === "darwin" ? "Ctrl+Cmd+F" : "F11", role: "togglefullscreen" },
       ],
     },
     {
-      label: "工具(&T)",
+      label: en ? "Tools(&T)" : "工具(&T)",
       submenu: [
-        { label: "数组表格", accelerator: "CmdOrCtrl+G", click: () => sendAction("tool-grid") },
-        { label: "分屏对比", click: () => sendAction("tool-split") },
-        { label: "双文件差值", click: () => sendAction("tool-diff") },
-        { label: "矢量场叠加", click: () => sendAction("tool-vector") },
-        { label: "T-S 图", click: () => sendAction("tool-ts") },
+        { label: en ? "Array Grid" : "数组表格", accelerator: "CmdOrCtrl+G", click: () => sendAction("tool-grid") },
+        { label: en ? "Split Compare" : "分屏对比", click: () => sendAction("tool-split") },
+        { label: en ? "Dual-File Diff" : "双文件差值", click: () => sendAction("tool-diff") },
+        { label: en ? "Vector Overlay" : "矢量场叠加", click: () => sendAction("tool-vector") },
+        { label: en ? "T-S Diagram" : "T-S 图", click: () => sendAction("tool-ts") },
         { type: "separator" },
-        { label: "数据集元数据", click: () => sendAction("tool-meta") },
-        { label: "导出 Python 脚本", click: () => sendAction("tool-python") },
+        { label: en ? "Dataset Metadata" : "数据集元数据", click: () => sendAction("tool-meta") },
+        { label: en ? "Export Python Script" : "导出 Python 脚本", click: () => sendAction("tool-python") },
         { type: "separator" },
-        { label: "命令面板", accelerator: "CmdOrCtrl+K", click: () => sendAction("tool-cmd") },
+        { label: en ? "Command Palette" : "命令面板", accelerator: "CmdOrCtrl+K", click: () => sendAction("tool-cmd") },
       ],
     },
     {
-      label: "帮助(&H)",
+      label: en ? "Help(&H)" : "帮助(&H)",
       submenu: [
         {
-          label: "检查更新",
+          label: en ? "Check for Updates" : "检查更新",
           click: () => checkForUpdates(),
         },
         {
-          label: "关于 Pelagic",
+          label: en ? "About Pelagic" : "关于 Pelagic",
           click: () => {
             dialog.showMessageBox({
               type: "info",
-              title: "关于 Pelagic",
+              title: en ? "About Pelagic" : "关于 Pelagic",
               message: `Pelagic v${app.getVersion()}`,
-              detail:
-                "作者：layne\n" +
-                "仓库：https://github.com/layne1202/pelagic\n\n" +
-                "© 2026 layne · 基于 WebGPU 与独立原生 netCDF4/HDF5 后端构建。",
+              detail: en
+                ? "Author: layne\n\n© 2026 layne · Powered by WebGPU and native netCDF4/HDF5 engine."
+                : "作者：layne\n\n© 2026 layne · 基于 WebGPU 与独立原生 netCDF4/HDF5 引擎构建。",
             });
           },
         },
@@ -573,6 +575,13 @@ function buildAppMenu() {
 // IPC handlers
 ipcMain.on("browzarr:get-token", (event) => {
   event.returnValue = apiToken;
+});
+ipcMain.on("pelagic:set-lang", (_event, lang) => {
+  const next = lang === "en" ? "en" : "zh";
+  if (next !== currentLang) {
+    currentLang = next;
+    buildAppMenu();
+  }
 });
 ipcMain.handle("browzarr:open-dialog", (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);

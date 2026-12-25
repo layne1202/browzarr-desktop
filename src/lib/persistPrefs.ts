@@ -9,6 +9,7 @@ const PREFS_KEY = "browzarr-viz-prefs-v2";
 type PersistedPrefs = {
   centralLonVer?: number;
   seamSmoothVer?: number;
+  bordersDefaultOffVer?: number;
   plot?: {
     plotType?: string;
     useOrtho?: boolean;
@@ -68,8 +69,9 @@ function writePrefs() {
   const g = useGlobalStore.getState();
 
   const payload: PersistedPrefs = {
-    centralLonVer: 2,
+    centralLonVer: 3,
     seamSmoothVer: 2,
+    bordersDefaultOffVer: 1,
     plot: {
       plotType: p.plotType,
       useOrtho: p.useOrtho,
@@ -142,7 +144,12 @@ export function initPersistedPrefs() {
           useOrtho: false,
           ...(typeof saved.plot.nanColor === "string" ? { nanColor: saved.plot.nanColor } : {}),
           ...(typeof saved.plot.nanTransparency === "number" ? { nanTransparency: saved.plot.nanTransparency } : {}),
-          ...(typeof saved.plot.showBorders === "boolean" ? { showBorders: saved.plot.showBorders } : {}),
+          ...(typeof saved.plot.showBorders === "boolean"
+            ? {
+                // One-time migration: default borders OFF for clean scientific ocean framing
+                showBorders: saved.bordersDefaultOffVer !== 1 ? false : saved.plot.showBorders,
+              }
+            : { showBorders: false }),
           ...(typeof saved.plot.borderColor === "string" ? { borderColor: saved.plot.borderColor } : {}),
           ...(typeof saved.plot.borderWidth === "number" ? { borderWidth: saved.plot.borderWidth } : {}),
           ...(typeof saved.plot.useBorderTexture === "boolean" ? { useBorderTexture: saved.plot.useBorderTexture } : {}),
@@ -166,10 +173,13 @@ export function initPersistedPrefs() {
             : {}),
           ...(typeof saved.plot.centralLon === "number" && Number.isFinite(saved.plot.centralLon)
             ? {
-                // One-time migration from legacy default 150°E -> new default -150° (150°W)
-                centralLon: saved.centralLonVer !== 2 && saved.plot.centralLon === 150 ? -150 : saved.plot.centralLon,
+                // One-time migration to new default 160°E central meridian
+                centralLon:
+                  saved.centralLonVer !== 3 && (saved.plot.centralLon === 150 || saved.plot.centralLon === -150)
+                    ? 160
+                    : saved.plot.centralLon,
               }
-            : {}),
+            : { centralLon: 160 }),
         });
       }
       if (saved.colormap && typeof saved.colormap === "object") {

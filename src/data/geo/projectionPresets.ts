@@ -1,9 +1,9 @@
 /**
  * Scientific map projection presets verified to work with Browzarr's bundled proj4.
- * All global projections default to central meridian -150° (150°W, Pacific-centered).
+ * All global projections default to central meridian 160°E (Pacific-centered).
  */
 
-export const DEFAULT_CENTRAL_LON = -150;
+export const DEFAULT_CENTRAL_LON = 160;
 export const DEFAULT_NATIVE_CRS = "+proj=longlat +datum=WGS84 +no_defs";
 
 export type ProjectionCategory = "global" | "polar";
@@ -26,9 +26,9 @@ export interface ProjectionPreset {
 }
 
 export const QUICK_CENTRAL_LONS: { lon: number; labelZh: string; labelEn: string }[] = [
-  { lon: -150, labelZh: "150°W", labelEn: "150°W" },
+  { lon: 160, labelZh: "160°E", labelEn: "160°E" },
   { lon: 180, labelZh: "180°", labelEn: "180°" },
-  { lon: 150, labelZh: "150°E", labelEn: "150°E" },
+  { lon: -150, labelZh: "150°W", labelEn: "150°W" },
   { lon: 0, labelZh: "0°", labelEn: "0°" },
   { lon: -60, labelZh: "60°W", labelEn: "60°W" },
 ];

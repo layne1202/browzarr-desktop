@@ -27,6 +27,7 @@ import { PythonExportModal } from '@/components/elements/PythonExportModal';
 import { VectorPanel } from '@/components/elements/VectorPanel';
 import { VectorOverlay } from '@/components/plots/VectorOverlay';
 import { TransectLineOverlay } from '@/components/plots/TransectLineOverlay';
+import { Starfield } from '@/components/plots/Starfield';
 import { createDataTexture as reloadDataTex } from '@/gpu/textures';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useAxisIndices, useDataFetcher } from '@/hooks';
@@ -237,8 +238,8 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       }
       const dt = lastTime > 0 ? Math.max(0, time - lastTime) : 16.67;
       lastTime = time;
-      // Never let a single stall skip more than ~42ms (24fps floor) of motion
-      elapsed = Math.min(duration, elapsed + Math.min(dt, 42));
+      // Never let a single shader-compile stall skip more than ~100ms of motion
+      elapsed = Math.min(duration, elapsed + Math.min(dt, 100));
       const rawT = duration > 0 ? elapsed / duration : 1;
       onFrame(rawT);
       if (rawT < 1) {
@@ -693,7 +694,7 @@ const Plot = () => {
       const lonSpan = xArr?.length >= 2 ? Math.abs(Number(xArr[xArr.length - 1]) - Number(xArr[0])) : 0;
       const isGlobalGeo = gState.borderCompatible && (pState.is360Deg || lonSpan >= 350);
       if (isGlobalGeo && !pState.destCRS && !useAnalysisStore.getState().analysisMode) {
-        const lon0 = pState.centralLon ?? -150;
+        const lon0 = pState.centralLon ?? 160;
         usePlotStore.setState({
           nativeCRS: pState.nativeCRS || DEFAULT_NATIVE_CRS,
           destCRS: `+proj=eqc +lon_0=${lon0} +datum=WGS84 +units=m +no_defs`,
@@ -787,6 +788,7 @@ const Plot = () => {
         }
         {plotType == "sphere" && show && 
           <>
+            <Starfield />
             {displaceFaces ? <SphereBlocks /> : <Sphere /> }
           </>
         }
