@@ -8,7 +8,7 @@
     "start": "electron .",
     "build:backend": "python build_backend.py",
     "dist:win:dir": "electron-builder --win dir",
-    "dist:win": "electron-builder --win nsis portable",
+    "dist:win": "electron-builder --win nsis",
     "dist:mac": "electron-builder --mac dmg zip"
   },
   "build": {
@@ -55,8 +55,7 @@
     "win": {
       "icon": "assets/icon.ico",
       "target": [
-        { "target": "nsis", "arch": ["x64"] },
-        { "target": "portable", "arch": ["x64"] }
+        { "target": "nsis", "arch": ["x64"] }
       ]
     },
     "nsis": {
@@ -68,9 +67,6 @@
       "shortcutName": "Browzarr Desktop",
       "deleteAppDataOnUninstall": false,
       "artifactName": "Browzarr-Setup-${version}-x64.exe"
-    },
-    "portable": {
-      "artifactName": "Browzarr-Portable-${version}-x64.exe"
     },
     "mac": {
       "icon": "assets/icon.png",

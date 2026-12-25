@@ -420,7 +420,7 @@ function buildAppMenu() {
                 "仓库：https://github.com/layne1202/browzarr-desktop\n\n" +
                 "基于原始开源项目 EarthyScience/Browzarr v0.9 (Jeran Poehls, Apache-2.0) " +
                 "与原生 Python netCDF4/HDF5/cftime 独立后端引擎构建。\n" +
-                "免环境开箱即用，支持 Windows 安装版/便携版与 macOS 构建。",
+                "免环境开箱即用，支持 Windows 64 位安装版与 macOS 构建。",
             });
           },
         },

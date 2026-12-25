@@ -45,15 +45,15 @@ npm run build
 ```
 
 ### 3. Build Desktop Installers
-- **Windows Dual Versions** (run on Windows):
+- **Windows 64-bit Installer** (run on Windows):
   ```bash
   cd desktop
   npm install
   npm run dist:win
   ```
   Outputs:
-  - `Browzarr-Setup-0.10.0-x64.exe` — NSIS installer with **custom installation directory**, desktop/Start Menu shortcuts, and `.nc` / `.bzproj` file associations.
-  - `Browzarr-Portable-0.10.0-x64.exe` — Zero-install portable executable.
+  - `Browzarr-Setup-0.10.0-x64.exe` — NSIS 64-bit installer with **custom installation directory**, desktop/Start Menu shortcuts, and `.nc` / `.bzproj` file associations.
+  - Note: 32-bit Windows (`ia32`) is not supported (Electron 44+ dropped `win32-ia32`, and `netCDF4` no longer ships Python 3.12 `win32` wheels).
 - **macOS (`arm64` & `x64` `.dmg` / `.zip`)**:
   - Run `npm run dist:mac` on macOS (after `npm run build:backend` on macOS), **or** copy `desktop/release-desktop.yml` to `.github/workflows/release-desktop.yml` (requires `workflow` token scope) to build Windows + macOS installers in GitHub Actions.
 
