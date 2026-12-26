@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three/webgpu";
 import { Fn, abs, clamp, dot, float, normalize, normalView, positionViewDirection, pow, vec3, vec4 } from "three/tsl";
@@ -258,6 +258,8 @@ export const Starfield: React.FC = () => {
   const isOrtho = Boolean((camera as THREE.OrthographicCamera)?.isOrthographicCamera);
   const quadRef = useRef<THREE.Mesh | null>(null);
   const dirRef = useRef(new THREE.Vector3());
+  const rightRef = useRef(new THREE.Vector3());
+  const upRef = useRef(new THREE.Vector3());
 
   const texture = useMemo(() => (isDark ? getOrBuildStarTexture() : null), [isDark]);
   const orthoTex = useMemo(() => {
@@ -271,9 +273,11 @@ export const Starfield: React.FC = () => {
     t.needsUpdate = true;
     return t;
   }, [texture]);
+  useEffect(() => () => { orthoTex?.dispose(); }, [orthoTex]);
   const atmosMat = useMemo(() => (isDark ? getOrBuildAtmosMat() : null), [isDark]);
 
-  // Keep the A1 starfield crisp & unmagnified behind an Orthographic globe camera
+  // Keep the A1 starfield crisp, edge-to-edge under setViewOffset panning,
+  // and smoothly scaled + rotated with camera zoom & lon/lat behind an Orthographic globe
   useFrame(({ camera: cam, size }) => {
     const mesh = quadRef.current;
     if (!mesh || !(cam as THREE.OrthographicCamera)?.isOrthographicCamera) return;
@@ -281,16 +285,40 @@ export const Starfield: React.FC = () => {
     const viewW = (oCam.right - oCam.left) / Math.max(oCam.zoom, 0.001);
     const viewH = (oCam.top - oCam.bottom) / Math.max(oCam.zoom, 0.001);
     oCam.getWorldDirection(dirRef.current);
-    mesh.position.copy(oCam.position).addScaledVector(dirRef.current, 25);
+    const dir = dirRef.current;
+    mesh.position.copy(oCam.position).addScaledVector(dir, 25);
+    // Match camera.setViewOffset() frustum shift so panning the globe never exposes quad edges
+    if (oCam.view?.enabled && oCam.view.fullWidth > 0 && oCam.view.fullHeight > 0) {
+      rightRef.current.set(1, 0, 0).applyQuaternion(oCam.quaternion);
+      upRef.current.set(0, 1, 0).applyQuaternion(oCam.quaternion);
+      const shiftX = (oCam.view.offsetX / oCam.view.fullWidth) * viewW;
+      const shiftY = -(oCam.view.offsetY / oCam.view.fullHeight) * viewH;
+      mesh.position.addScaledVector(rightRef.current, shiftX).addScaledVector(upRef.current, shiftY);
+    }
     mesh.quaternion.copy(oCam.quaternion);
-    mesh.scale.set(viewW * 1.04, viewH * 1.04, 1);
+    mesh.scale.set(viewW * 1.06, viewH * 1.06, 1);
     if (orthoTex) {
       // Match viewport aspect ratio 1:1 with the 2:1 equirectangular canvas so stars stay circular pinpoints
       const aspect = Math.max(0.4, size.width / Math.max(size.height, 1));
-      const vSpan = 0.42;
+      // Subtle telephoto zoom parallax synced with Plot.tsx computeSphereOrthoZoom(size.height)
+      const safeH = Math.max(size.height, 300);
+      const sphereRatio = Math.max(0.55, Math.min(0.861, (safeH - 160) / safeH));
+      const refZoom = Math.max(1, 25 * sphereRatio);
+      const zoomNorm = Math.max(0.25, Math.min(12, oCam.zoom / refZoom));
+      const zoomScale = Math.pow(zoomNorm, 0.42);
+      const vSpan = Math.max(0.16, Math.min(0.88, 0.42 / zoomScale));
       const uSpan = Math.min(0.95, vSpan * aspect * 0.5);
+      // Map camera view direction seamlessly onto the 360° equirectangular sky dome:
+      // - Exact 1:1 longitude mapping avoids any ±180° seam jump while RepeatWrapping loops smoothly.
+      // - Latitude scales linearly within [vSpan/2, 1 - vSpan/2] so poles never clamp abruptly.
+      const lon = Math.atan2(dir.z, dir.x);
+      const lat = Math.asin(Math.max(-1, Math.min(1, dir.y)));
+      const uCenter = 0.5 - lon / (Math.PI * 2);
+      const vCenter = 0.5 + (lat / Math.PI) * (1 - vSpan);
+      const uOffset = ((uCenter - uSpan / 2) % 1 + 1) % 1;
+      const vOffset = Math.max(0, Math.min(1 - vSpan, vCenter - vSpan / 2));
       orthoTex.repeat.set(uSpan, vSpan);
-      orthoTex.offset.set(0.5 - uSpan / 2, 0.5 - vSpan / 2);
+      orthoTex.offset.set(uOffset, vOffset);
     }
   });
 
@@ -312,7 +340,7 @@ export const Starfield: React.FC = () => {
         </mesh>
       ) : (
         <mesh renderOrder={-100} frustumCulled={false} raycast={() => null}>
-          <sphereGeometry args={[42, 64, 40]} />
+          <sphereGeometry args={[90, 64, 40]} />
           <meshBasicMaterial
             map={texture}
             side={THREE.BackSide}

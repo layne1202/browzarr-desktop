@@ -289,7 +289,21 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
   const hasMounted = useRef(false);
   const cameraRef = useRef<THREE.Camera | null>(null)
   const animCancelRef = useRef<number | null>(null)
-  const {set, camera, size} = useThree()
+  const spherePanRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
+  const {set, camera, size, gl} = useThree()
+
+  const applySpherePan = (cam: THREE.Camera | null, px: number, py: number) => {
+    if (!cam) return;
+    const c = cam as THREE.PerspectiveCamera | THREE.OrthographicCamera;
+    const w = Math.max(size.width, 1);
+    const h = Math.max(size.height, 1);
+    if (Math.abs(px) < 0.05 && Math.abs(py) < 0.05) {
+      if (c.view?.enabled) c.clearViewOffset();
+    } else {
+      c.setViewOffset(w, h, -px, -py, w, h);
+    }
+    c.updateProjectionMatrix();
+  };
 
   const computeVolumeDistance = () => {
     // Adaptive distance based on bounding box + viewport aspect so right ticks stay clear of toolbar at 1280x800
@@ -472,6 +486,8 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     const startZoom = initEndZoom / (focus.isGlobal ? 1.38 : 1.55);
     const startUp = new THREE.Vector3(0, 1, 0);
     const endUp = new THREE.Vector3(0, 1, 0);
+    const startPanX = spherePanRef.current.x;
+    const startPanY = spherePanRef.current.y;
 
     runCameraTimeline(focus.revealDurationMs, (rawT) => {
       const t = easeCinema(rawT);
@@ -490,6 +506,13 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       controls.target.set(0, 0, 0);
       if (useOrtho) {
         (cam as THREE.OrthographicCamera).zoom = THREE.MathUtils.lerp(startZoom, endZoomNow, tZoom);
+      }
+      if (startPanX !== 0 || startPanY !== 0) {
+        const px = THREE.MathUtils.lerp(startPanX, 0, tZoom);
+        const py = THREE.MathUtils.lerp(startPanY, 0, tZoom);
+        spherePanRef.current = { x: px, y: py };
+        applySpherePan(cam, px, py);
+      } else if (useOrtho) {
         (cam as THREE.OrthographicCamera).updateProjectionMatrix();
       }
       controls.update();
@@ -641,12 +664,94 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     }
   cameraRef.current = newCamera
   setCameraRef(cameraRef)
+  if (plotType === 'sphere') {
+    applySpherePan(newCamera, spherePanRef.current.x, spherePanRef.current.y)
+  } else {
+    spherePanRef.current = { x: 0, y: 0 }
+  }
   set({ camera: newCamera})
   if (orbitRef.current) {
     orbitRef.current.object = newCamera
     orbitRef.current.update()
   }
   },[useOrtho])
+
+  // ---- Screen-space view-offset panning on Sphere so controls.target ALWAYS stays at Earth's center (0,0,0) ---- //
+  // Moving the globe across the viewport never shifts its rotation axis!
+  useEffect(() => {
+    const dom = gl?.domElement;
+    if (!dom) return;
+    if (plotType !== 'sphere') {
+      if (spherePanRef.current.x !== 0 || spherePanRef.current.y !== 0) {
+        spherePanRef.current = { x: 0, y: 0 };
+        applySpherePan(cameraRef.current, 0, 0);
+        invalidate();
+      }
+      return;
+    }
+
+    let panning = false;
+    let lastX = 0;
+    let lastY = 0;
+    let activePointerId: number | null = null;
+
+    const onPointerDown = (e: PointerEvent) => {
+      // Right-drag, middle-drag, or Shift+left-drag pans the globe via frustum viewOffset
+      const isPanGesture = e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey);
+      if (!isPanGesture) return;
+      if (animCancelRef.current !== null) {
+        cancelAnimationFrame(animCancelRef.current);
+        animCancelRef.current = null;
+      }
+      panning = true;
+      activePointerId = e.pointerId;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      e.stopPropagation();
+      e.preventDefault();
+      try { dom.setPointerCapture(e.pointerId); } catch {}
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!panning || e.pointerId !== activePointerId) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      const maxX = Math.max(200, size.width * 0.65);
+      const maxY = Math.max(200, size.height * 0.65);
+      const nx = Math.max(-maxX, Math.min(maxX, spherePanRef.current.x + dx));
+      const ny = Math.max(-maxY, Math.min(maxY, spherePanRef.current.y + dy));
+      spherePanRef.current = { x: nx, y: ny };
+      applySpherePan(cameraRef.current, nx, ny);
+      e.stopPropagation();
+      invalidate();
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!panning || e.pointerId !== activePointerId) return;
+      panning = false;
+      activePointerId = null;
+      try { dom.releasePointerCapture(e.pointerId); } catch {}
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
+    dom.addEventListener('pointerdown', onPointerDown, true);
+    dom.addEventListener('pointermove', onPointerMove, true);
+    dom.addEventListener('pointerup', onPointerUp, true);
+    dom.addEventListener('pointercancel', onPointerUp, true);
+    dom.addEventListener('contextmenu', onContextMenu);
+    return () => {
+      dom.removeEventListener('pointerdown', onPointerDown, true);
+      dom.removeEventListener('pointermove', onPointerMove, true);
+      dom.removeEventListener('pointerup', onPointerUp, true);
+      dom.removeEventListener('pointercancel', onPointerUp, true);
+      dom.removeEventListener('contextmenu', onContextMenu);
+    };
+  }, [gl, plotType, size.width, size.height]);
 
   // ---- Keep orthographic frustum aspect in sync on window resize ---- //
   useEffect(()=>{
@@ -657,9 +762,13 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     cam.right = FLAT_FRUSTUM_SIZE * aspect / 2;
     cam.top = FLAT_FRUSTUM_SIZE / 2;
     cam.bottom = -FLAT_FRUSTUM_SIZE / 2;
-    cam.updateProjectionMatrix();
+    if (plotType === 'sphere') {
+      applySpherePan(cam, spherePanRef.current.x, spherePanRef.current.y);
+    } else {
+      cam.updateProjectionMatrix();
+    }
     invalidate();
-  }, [size.width, size.height, useOrtho]);
+  }, [size.width, size.height, useOrtho, plotType]);
 
   // ---- Auto-fit camera cleanly with silky reveal animations on open & view-mode switch ---- //
   const prevAnimKeyRef = useRef<{ plotOn: boolean; plotType: string }>({ plotOn: false, plotType: '' });
@@ -794,7 +903,7 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     <OrbitControls 
       ref={orbitRef} 
       enableRotate={plotType !== 'flat' || displaceFaces} 
-      enablePan={true} 
+      enablePan={plotType !== 'sphere'} 
       enableDamping={true}
       dampingFactor={0.08}
       minDistance={1.3}
