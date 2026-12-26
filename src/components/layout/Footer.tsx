@@ -11,7 +11,7 @@ const Footer = () => {
     >
       <div className="flex items-center gap-2 text-xs text-muted-foreground font-medium tracking-wide">
         <span>Pelagic</span>
-        <span className="opacity-60 font-mono text-[11px]">v{process.env.NEXT_PUBLIC_APP_VERSION || '0.12.0'}</span>
+        <span className="opacity-60 font-mono text-[11px]">v{process.env.NEXT_PUBLIC_APP_VERSION || '0.12.1'}</span>
       </div>
       <div className="expandable-text text-xs text-muted-foreground">
         <span>© 2026 layne</span>

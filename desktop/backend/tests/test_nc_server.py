@@ -329,3 +329,40 @@ def test_finite_or_none_never_emits_nan():
     assert nc_server._finite_or_none(float("inf")) is None
     assert nc_server._finite_or_none(float("-inf")) is None
     assert nc_server._finite_or_none(1.2345678, 3) == 1.235
+
+
+def test_security_origin_and_crop_export_guards(server_ctx):
+    # Cross-origin browser request must be rejected with 403
+    conn = http.client.HTTPConnection("127.0.0.1", server_ctx["port"], timeout=5)
+    body = json.dumps({"path": "x"}).encode("utf-8")
+    conn.request(
+        "POST",
+        "/api/nc/open",
+        body=body,
+        headers={
+            "Content-Type": "application/json",
+            "Content-Length": str(len(body)),
+            "X-Browzarr-Token": server_ctx["token"],
+            "Origin": "https://evil.example",
+        },
+    )
+    resp = conn.getresponse()
+    resp.read()
+    conn.close()
+    assert resp.status == 403
+
+    # crop_export must refuse non-.nc extension & Windows device paths
+    p = _make_2d_nc(server_ctx["tmp"] / "sec.nc")
+    st, _, raw = _post(server_ctx["port"], server_ctx["token"], "/api/nc/open", {"path": str(p)})
+    sid = json.loads(raw)["sessionId"]
+    st_bad, _, _ = _post(
+        server_ctx["port"],
+        server_ctx["token"],
+        "/api/nc/crop_export",
+        {"sessionId": sid, "variable": "sst", "latMin": -10, "latMax": 10, "lonMin": -10, "lonMax": 10, "outPath": str(server_ctx["tmp"] / "evil.exe")},
+    )
+    assert st_bad == 400
+    with pytest.raises(ValueError):
+        nc_server._validate_safe_nc_path("\\\\.\\pipe\\test", must_exist=False)
+    with pytest.raises(ValueError):
+        nc_server._validate_safe_nc_path("C:\\tmp\\CON.nc", must_exist=False)

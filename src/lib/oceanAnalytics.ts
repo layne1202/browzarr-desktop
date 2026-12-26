@@ -788,6 +788,15 @@ function finiteMinMax(arr: Float32Array): { minVal: number; maxVal: number } {
   return { minVal, maxVal };
 }
 
+function csvEscapeCell(raw: string): string {
+  // Neutralize CSV formula injection (Excel / LibreOffice DDE / formula execution)
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
 export function exportSeriesToCsv(
   fileName: string,
   headerX: string,
@@ -795,9 +804,9 @@ export function exportSeriesToCsv(
   labels: string[],
   values: number[]
 ): void {
-  const rows = [`${headerX},${headerY}`];
+  const rows = [`${csvEscapeCell(headerX)},${csvEscapeCell(headerY)}`];
   for (let i = 0; i < labels.length; i++) {
-    rows.push(`${labels[i]},${Number.isFinite(values[i]) ? values[i] : ''}`);
+    rows.push(`${csvEscapeCell(String(labels[i]))},${Number.isFinite(values[i]) ? values[i] : ''}`);
   }
   const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);

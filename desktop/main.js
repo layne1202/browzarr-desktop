@@ -142,8 +142,13 @@ function downloadUpdateFile(url, destPath, onProgress, redirects = 0) {
         const total = Number(res.headers["content-length"] || 0);
         let received = 0;
         out = fs.createWriteStream(destPath);
+        const MAX_UPDATE_BYTES = 1024 * 1024 * 1024; // 1 GB safety cap
         res.on("data", (chunk) => {
           received += chunk.length;
+          if (received > MAX_UPDATE_BYTES) {
+            fail(new Error("Installer exceeds maximum allowed size"), res);
+            return;
+          }
           if (onProgress && total > 0) onProgress(received, total);
         });
         res.on("error", (err) => fail(err, res));
@@ -848,7 +853,8 @@ ipcMain.on("browzarr:get-token", (event) => {
 ipcMain.on("browzarr:get-total-mem-gb", (event) => {
   event.returnValue = Math.round((os.totalmem() / (1024 ** 3)) * 10) / 10;
 });
-ipcMain.on("pelagic:set-lang", (_event, lang) => {
+ipcMain.on("pelagic:set-lang", (event, lang) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return;
   const next = lang === "en" ? "en" : "zh";
   if (next !== currentLang) {
     currentLang = next;
@@ -856,29 +862,38 @@ ipcMain.on("pelagic:set-lang", (_event, lang) => {
   }
 });
 ipcMain.handle("browzarr:open-dialog", (event) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return null;
   const win = BrowserWindow.fromWebContents(event.sender);
   return promptOpenFile(win);
 });
 ipcMain.handle("browzarr:open-multi-dialog", (event) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return null;
   const win = BrowserWindow.fromWebContents(event.sender);
   return promptOpenMultiFiles(win);
 });
 ipcMain.handle("browzarr:open-project-dialog", (event) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return null;
   const win = BrowserWindow.fromWebContents(event.sender);
   return promptOpenProject(win);
 });
 ipcMain.handle("browzarr:save-file-dialog", async (event, opts) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return null;
   const win = BrowserWindow.fromWebContents(event.sender);
+  const content = String(opts?.content ?? "");
+  if (Buffer.byteLength(content, "utf8") > 16 * 1024 * 1024) {
+    throw new Error("File content exceeds maximum allowed size");
+  }
   const res = await dialog.showSaveDialog(win, {
-    title: opts?.title || "保存文件",
-    defaultPath: opts?.defaultPath || "workspace.bzproj",
-    filters: opts?.filters || [{ name: "All Files", extensions: ["*"] }],
+    title: String(opts?.title || "保存文件").slice(0, 120),
+    defaultPath: String(opts?.defaultPath || "workspace.bzproj").slice(0, 260),
+    filters: Array.isArray(opts?.filters) ? opts.filters : [{ name: "All Files", extensions: ["*"] }],
   });
   if (res.canceled || !res.filePath) return null;
-  fs.writeFileSync(res.filePath, String(opts?.content ?? ""), "utf8");
+  fs.writeFileSync(res.filePath, content, "utf8");
   return res.filePath;
 });
-ipcMain.handle("pelagic:check-updates", async () => {
+ipcMain.handle("pelagic:check-updates", async (event) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return { ok: false, error: "unauthorized" };
   const currentVer = app.getVersion();
   try {
     let latestTag = null;
@@ -927,19 +942,38 @@ ipcMain.handle("pelagic:check-updates", async () => {
 });
 
 ipcMain.handle("pelagic:download-update", async (event, payload) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) {
+    return { ok: false, error: "unauthorized" };
+  }
   const win = BrowserWindow.fromWebContents(event.sender);
-  const url = String(payload?.url || "");
-  const name = path.basename(String(payload?.name || "Pelagic-Setup.exe"));
-  const expectedSize = Number(payload?.size || 0);
-  const expectedDigest = typeof payload?.digest === "string" ? payload.digest.trim() : "";
-  if (!isAllowedUpdateUrl(url)) {
-    return { ok: false, error: "Untrusted update download URL" };
-  }
-  if (!isAllowedInstallerName(name)) {
-    return { ok: false, error: "Invalid installer file extension" };
-  }
+  const requestedName = path.basename(String(payload?.name || ""));
   let dlDir = null;
   try {
+    // Re-fetch authoritative release metadata directly in main process (never trust renderer URL/size/digest)
+    const rel = await fetchJson(`https://api.github.com/repos/${REPO_SLUG}/releases/latest`);
+    const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+    const wantExt = process.platform === "win32" ? ".exe" : process.platform === "darwin" ? ".dmg" : "";
+    const installerAsset = assets.find(
+      (a) =>
+        typeof a?.name === "string" &&
+        a.name.toLowerCase().endsWith(wantExt) &&
+        (!requestedName || a.name === requestedName) &&
+        typeof a.browser_download_url === "string"
+    );
+    if (!installerAsset) {
+      return { ok: false, error: "No matching release installer found" };
+    }
+    const url = String(installerAsset.browser_download_url);
+    const name = path.basename(String(installerAsset.name));
+    const expectedSize = Number(installerAsset.size || 0);
+    const expectedDigest = typeof installerAsset.digest === "string" ? installerAsset.digest.trim() : "";
+    if (!isAllowedUpdateUrl(url) || !isAllowedInstallerName(name)) {
+      return { ok: false, error: "Untrusted update download URL or filename" };
+    }
+    // Fail closed if release asset has no verified SHA-256 digest
+    if (!/^sha256:[0-9a-f]{64}$/i.test(expectedDigest)) {
+      return { ok: false, error: "Release asset is missing a required SHA-256 digest" };
+    }
     dlDir = fs.mkdtempSync(path.join(app.getPath("temp"), "pelagic-update-"));
     const dest = path.join(dlDir, name);
     let lastPct = -1;
@@ -956,15 +990,16 @@ ipcMain.handle("pelagic:download-update", async (event, payload) => {
       try { fs.rmSync(dlDir, { recursive: true, force: true }); } catch {}
       return { ok: false, error: "Downloaded installer size mismatch" };
     }
-    if (expectedDigest && /^sha256:[0-9a-f]{64}$/i.test(expectedDigest)) {
-      const actualHex = await computeFileSha256(dest);
-      if (`sha256:${actualHex}`.toLowerCase() !== expectedDigest.toLowerCase()) {
-        try { fs.rmSync(dlDir, { recursive: true, force: true }); } catch {}
-        return { ok: false, error: "Downloaded installer SHA-256 verification failed" };
-      }
+    const actualHex = await computeFileSha256(dest);
+    if (`sha256:${actualHex}`.toLowerCase() !== expectedDigest.toLowerCase()) {
+      try { fs.rmSync(dlDir, { recursive: true, force: true }); } catch {}
+      return { ok: false, error: "Downloaded installer SHA-256 verification failed" };
     }
     if (process.platform === "win32") {
       const installDir = path.dirname(process.execPath);
+      if (/["\r\n]/.test(installDir)) {
+        return { ok: false, error: "Invalid installation directory path" };
+      }
       const child = spawn(dest, ["/S", `/D=${installDir}`], { detached: true, stdio: "ignore" });
       child.unref();
       setTimeout(() => app.quit(), 250);
@@ -1086,7 +1121,8 @@ async function flushFeedbackQueue() {
   }
 }
 
-ipcMain.handle("pelagic:submit-feedback", async (_event, payload) => {
+ipcMain.handle("pelagic:submit-feedback", async (event, payload) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return { ok: false, error: "unauthorized" };
   try {
     const record = {
       id: crypto.randomUUID(),
@@ -1114,20 +1150,23 @@ ipcMain.handle("pelagic:submit-feedback", async (_event, payload) => {
 });
 
 ipcMain.on("browzarr:set-title", (event, title) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return;
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (win && !win.isDestroyed()) win.setTitle(title);
+  if (win && !win.isDestroyed()) win.setTitle(String(title || "Pelagic").slice(0, 180));
 });
 ipcMain.on("browzarr:dropped-file", (event, filePath) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return;
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (win && !win.isDestroyed() && filePath && fs.existsSync(filePath)) {
+  if (win && !win.isDestroyed() && typeof filePath === "string" && NC_EXT_RE.test(filePath) && fs.existsSync(filePath)) {
     addRecentFile(filePath);
     win.webContents.send("browzarr:open-file", filePath);
   }
 });
 ipcMain.on("browzarr:dropped-files", (event, filePaths) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return;
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win && !win.isDestroyed() && Array.isArray(filePaths) && filePaths.length > 0) {
-    const valid = filePaths.filter((p) => p && fs.existsSync(p));
+    const valid = filePaths.filter((p) => typeof p === "string" && NC_EXT_RE.test(p) && fs.existsSync(p));
     if (valid.length === 1) {
       addRecentFile(valid[0]);
       win.webContents.send("browzarr:open-file", valid[0]);

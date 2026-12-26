@@ -93,7 +93,7 @@ export const UpdateModal: React.FC = () => {
   const handleDownload = async () => {
     const bridge = (window as any).browzarrDesktop;
     if (!info?.assetUrl || !info?.assetName || !bridge?.downloadUpdate) {
-      if (info?.releaseUrl) window.open(info.releaseUrl, "_blank", "noopener,noreferrer");
+      if (info?.releaseUrl && /^https:\/\//i.test(info.releaseUrl)) window.open(info.releaseUrl, "_blank", "noopener,noreferrer");
       return;
     }
     setPhase("downloading");

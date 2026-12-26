@@ -2685,16 +2685,39 @@ def compute_region_stats(entry: dict[str, Any], body: dict[str, Any]) -> dict[st
     }
 
 
+def _validate_safe_nc_path(raw_path: str, must_exist: bool = True) -> str:
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError("Missing file path")
+    if "\x00" in raw_path:
+        raise ValueError("Invalid null byte in path")
+    if raw_path.startswith(("\\\\.\\", "\\\\?\\GLOBALROOT")):
+        raise ValueError("Device paths are not allowed")
+    resolved = os.path.abspath(raw_path)
+    base = os.path.basename(resolved).split(".")[0].upper()
+    if os.name == "nt" and base in {"CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3"}:
+        raise ValueError("Reserved device name is not allowed")
+    if must_exist and not os.path.isfile(resolved):
+        raise FileNotFoundError(f"File not found: {os.path.basename(resolved)}")
+    return resolved
+
+
 def crop_export_netcdf(entry: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
     """Crop variable to lat/lon box (and optional single depth/time or full range) and write a valid CF-1.8 NetCDF4 file."""
     var_name = str(body["variable"])
     out_path = str(body.get("outPath", "")).strip()
-    if not out_path:
-        raise ValueError("Missing outPath")
-    resolved_out = os.path.abspath(out_path)
+    resolved_out = _validate_safe_nc_path(out_path, must_exist=False)
+    if not resolved_out.lower().endswith((".nc", ".nc4", ".netcdf")):
+        raise ValueError("Output file must have a .nc, .nc4, or .netcdf extension")
+    if os.path.islink(resolved_out):
+        raise ValueError("Refusing to overwrite a symbolic link")
+    if os.name == "nt":
+        low_out = resolved_out.lower()
+        for blocked in (os.environ.get("WINDIR", "C:\\Windows").lower(), "c:\\program files"):
+            if blocked and low_out.startswith(blocked):
+                raise ValueError("Refusing to write inside system directory")
     parent = os.path.dirname(resolved_out)
     if not os.path.isdir(parent):
-        raise ValueError(f"Output directory does not exist: {parent}")
+        raise ValueError(f"Output directory does not exist: {os.path.basename(parent)}")
 
     lat_min = float(body.get("latMin", -90.0))
     lat_max = float(body.get("latMax", 90.0))
@@ -2800,12 +2823,20 @@ class BrowzarrHandler(BaseHTTPRequestHandler):
 
     def _check_host(self) -> bool:
         host = (self.headers.get("Host") or "").strip().lower()
-        if not host:
-            return True
-        if host.startswith(("127.0.0.1:", "localhost:", "[::1]:")) or host in ("127.0.0.1", "localhost", "[::1]"):
-            return True
-        self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Invalid Host header"})
-        return False
+        if host and not (host.startswith(("127.0.0.1:", "localhost:", "[::1]:")) or host in ("127.0.0.1", "localhost", "[::1]")):
+            self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Invalid Host header"})
+            return False
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin and origin != "null":
+            try:
+                po = urllib.parse.urlparse(origin)
+                if po.scheme not in ("http", "https") or (po.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
+                    self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Invalid Origin header"})
+                    return False
+            except Exception:
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Invalid Origin header"})
+                return False
+        return True
 
     def _read_json(self) -> dict[str, Any]:
         raw_len = self.headers.get("Content-Length", "0")
@@ -3066,7 +3097,8 @@ class BrowzarrHandler(BaseHTTPRequestHandler):
         except KeyError as exc:
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": str(exc)})
         except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
+            sys.stderr.write(f"[nc_server] internal error on {path}: {exc}\n")
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "Internal server error"})
 
     def do_HEAD(self) -> None:
         if not self._check_host():
