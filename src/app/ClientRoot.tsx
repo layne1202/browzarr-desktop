@@ -20,8 +20,8 @@ export default function ClientRoot({
 	return (
 		<ThemeProvider
 			attribute="data-theme"
-			enableSystem
-			defaultTheme="system"
+			enableSystem={false}
+			defaultTheme="dark"
 			disableTransitionOnChange
 		>
 			<StoreInitializer />

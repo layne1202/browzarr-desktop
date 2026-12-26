@@ -33,6 +33,8 @@ type PlotState ={
   showCoastlines: boolean;
   showLakes: boolean;
   showRivers: boolean;
+  showOceanBasemap: boolean;
+  showLandBasemap: boolean;
   showFeedbackModal: boolean;
   showUpdateModal: boolean;
   showAboutModal: boolean;
@@ -184,6 +186,8 @@ type PlotState ={
   setShowCoastlines: (v: boolean) => void;
   setShowLakes: (v: boolean) => void;
   setShowRivers: (v: boolean) => void;
+  setShowOceanBasemap: (v: boolean) => void;
+  setShowLandBasemap: (v: boolean) => void;
   setShowFeedbackModal: (v: boolean) => void;
   setShowUpdateModal: (v: boolean) => void;
   setShowAboutModal: (v: boolean) => void;
@@ -302,6 +306,8 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   showCoastlines: true,
   showLakes: false,
   showRivers: false,
+  showOceanBasemap: true,
+  showLandBasemap: true,
   showFeedbackModal: false,
   showUpdateModal: false,
   showAboutModal: false,
@@ -538,6 +544,8 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   setShowCoastlines: (showCoastlines) => set({ showCoastlines }),
   setShowLakes: (showLakes) => set({ showLakes }),
   setShowRivers: (showRivers) => set({ showRivers }),
+  setShowOceanBasemap: (showOceanBasemap) => set({ showOceanBasemap }),
+  setShowLandBasemap: (showLandBasemap) => set({ showLandBasemap }),
   setShowFeedbackModal: (showFeedbackModal) => set({ showFeedbackModal }),
   setShowUpdateModal: (showUpdateModal) => set({ showUpdateModal }),
   setShowAboutModal: (showAboutModal) => set({ showAboutModal }),

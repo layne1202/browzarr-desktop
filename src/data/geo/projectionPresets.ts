@@ -3,7 +3,7 @@
  * All global projections default to central meridian 160°E (Pacific-centered).
  */
 
-export const DEFAULT_CENTRAL_LON = 0;
+export const DEFAULT_CENTRAL_LON = 130;
 export const DEFAULT_NATIVE_CRS = "+proj=longlat +datum=WGS84 +no_defs";
 
 export type ProjectionCategory = "global" | "polar";
@@ -343,13 +343,18 @@ export function computeSphereFocus(params: {
     };
   }
 
-  // Regional dataset: compute unit-sphere camera distance so the patch + context globe
-  // fills ~62% of viewport height without ever clipping inside R=1 (OrbitControls minDistance=1.3).
+  // Regional dataset: center smoothly on the region while keeping the full globe
+  // comfortably framed between Colorbar and bottom playback bar (never clipped).
+  // Only zoom in gently for small local bays (< ~28° radius).
   const tanHalfFov = Math.tan((fovDeg * 0.5 * Math.PI) / 180);
   const sinTheta = Math.sin(Math.max(0.08, maxAngle));
   const rawDist = 1.0 + sinTheta / (0.60 * tanHalfFov);
-  const perspDist = Math.max(1.68, Math.min(fullGlobeDist, rawDist));
-  const orthoZoomMult = Math.max(1.0, Math.min(2.6, 0.86 / Math.max(0.28, sinTheta)));
+  const perspDist = maxAngle < 0.35
+    ? Math.max(fullGlobeDist * 0.72, Math.min(fullGlobeDist, rawDist))
+    : fullGlobeDist;
+  const orthoZoomMult = maxAngle < 0.35
+    ? Math.max(1.0, Math.min(1.45, 0.45 / Math.max(0.22, sinTheta)))
+    : 1.0;
 
   return {
     isGlobal: false,

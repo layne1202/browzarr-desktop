@@ -16,11 +16,11 @@ import { detectVolumeAxisLayout, shouldFlipDepthZ } from '@/lib/axisOrientation'
 
 export function uniformUpdater(){
     const {cScale, cOffset, animProg, nanTransparency, volumeNanVisible, depthInterpMode, selectedBasinId, nanColor, fillValue, maskValue, valueRange, 
-        useBorderTexture, borderColor, borderWidth, is360Deg, showBorders, interpPixels, smoothSeam180, smoothSeamWidthDeg, colorScale,
+        useBorderTexture, borderColor, borderWidth, is360Deg, showBorders, showOceanBasemap, showLandBasemap, interpPixels, smoothSeam180, smoothSeamWidthDeg, colorScale,
         xRange, yRange, zRange, quality, displacement, offsetNegatives, scalePoints,
         pointSize, scaleIntensity, timeScale, plotType, centralLon} = usePlotStore(useShallow(s => ({
             cScale: s.cScale, cOffset: s.cOffset, animProg: s.animProg, nanTransparency: s.nanTransparency, volumeNanVisible: s.volumeNanVisible, depthInterpMode: s.depthInterpMode, selectedBasinId: s.selectedBasinId, nanColor: s.nanColor, fillValue: s.fillValue, maskValue: s.maskValue, valueRange: s.valueRange,
-            useBorderTexture: s.useBorderTexture, borderColor: s.borderColor, borderWidth: s.borderWidth, is360Deg: s.is360Deg, showBorders: s.showBorders, interpPixels: s.interpPixels, smoothSeam180: s.smoothSeam180, smoothSeamWidthDeg: s.smoothSeamWidthDeg, colorScale: s.colorScale,
+            useBorderTexture: s.useBorderTexture, borderColor: s.borderColor, borderWidth: s.borderWidth, is360Deg: s.is360Deg, showBorders: s.showBorders, showOceanBasemap: s.showOceanBasemap, showLandBasemap: s.showLandBasemap, interpPixels: s.interpPixels, smoothSeam180: s.smoothSeam180, smoothSeamWidthDeg: s.smoothSeamWidthDeg, colorScale: s.colorScale,
             xRange: s.xRange, yRange: s.yRange, zRange: s.zRange, quality: s.quality, displacement: s.displacement, offsetNegatives: s.offsetNegatives, scalePoints: s.scalePoints,
             pointSize: s.pointSize, scaleIntensity: s.scaleIntensity, timeScale: s.timeScale, plotType: s.plotType, centralLon: s.centralLon
         })))
@@ -95,6 +95,8 @@ export function uniformUpdater(){
         u.maskValue.value = maskValue;
         u.fillValue.value = fillValue?? NaN;
         u.useBorderTexture.value = useBorderTexture && showBorders;
+        u.showOceanBasemap.value = plotType === 'sphere' && showOceanBasemap;
+        u.showLandBasemap.value = plotType === 'sphere' && showLandBasemap;
         u.borderWidth.value = borderWidth;
         u.is360.value = is360Deg;
         const lonSpanRad = Math.abs((lonBounds[1] ?? Math.PI) - (lonBounds[0] ?? -Math.PI));
@@ -120,7 +122,7 @@ export function uniformUpdater(){
         invalidate()
     },[
         cScale, cOffset, nanTransparency, volumeNanVisible, fillValue, maskValue, valueRange,
-        lonBounds, latBounds, useBorderTexture, borderWidth, is360Deg, showBorders,
+        lonBounds, latBounds, useBorderTexture, borderWidth, is360Deg, showBorders, showOceanBasemap, showLandBasemap,
         valueScales, useF16Textures, bivariateSelection, 
         bivariate, textureArrayDepths, isFlat, shape, plotType, depthInterpMode, selectedBasinId, dimNames, dimUnits, zIdx, zArray, smoothSeam180, smoothSeamWidthDeg, centralLon, remapTexture
     ])

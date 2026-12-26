@@ -235,9 +235,9 @@ const FLAT_FRUSTUM_SIZE = 50;
 
 function computeSphereRatio(viewportH: number): number {
   const safeH = Math.max(viewportH, 300);
-  // Matches the user's ~86.1% fullscreen screenshot while leaving >=160px for
-  // colorbar + footer on shorter windows so the poles never touch labels.
-  return Math.max(0.55, Math.min(0.861, (safeH - 160) / safeH));
+  // Keep generous top/bottom clearance so the globe (incl. atmospheric halo)
+  // never overlaps the Colorbar or bottom LayerBar playback controls.
+  return Math.max(0.48, Math.min(0.75, (safeH - 228) / safeH));
 }
 
 function computeSphereDistance(viewportH: number, fovDeg = 50): number {
@@ -990,14 +990,25 @@ const Plot = () => {
   useEffect(()=>{
     const loader = new THREE.TextureLoader()
     async function SetTextures(){
-      const maskTexture = await loader.loadAsync('./land_mask.webp');
-      const borderTexture = await loader.loadAsync('./border_distance_sdf.png');
+      const [maskTexture, borderTexture, basemapTexture] = await Promise.all([
+        loader.loadAsync('./land_mask.webp'),
+        loader.loadAsync('./border_distance_sdf.png'),
+        loader.loadAsync('./earth_basemap_a.webp'),
+      ]);
       borderTexture.magFilter = THREE.LinearFilter;
       borderTexture.minFilter = THREE.LinearFilter;
+      basemapTexture.magFilter = THREE.LinearFilter;
+      basemapTexture.minFilter = THREE.LinearFilter;
+      basemapTexture.wrapS = THREE.RepeatWrapping;
+      basemapTexture.wrapT = THREE.ClampToEdgeWrapping;
+      basemapTexture.colorSpace = THREE.NoColorSpace;
       u.borderTexture.value = borderTexture;
       u.maskTexture.value = maskTexture;
+      u.earthBasemapTexture.value = basemapTexture;
       u.borderTexture.value.needsUpdate = true;
       u.maskTexture.value.needsUpdate = true;
+      u.earthBasemapTexture.value.needsUpdate = true;
+      invalidate();
     }
     SetTextures()
     prewarmStarfield()

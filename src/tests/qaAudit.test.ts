@@ -23,7 +23,7 @@ describe("Smart Regional Sphere Focus (computeSphereFocus)", () => {
     expect(f.perspDist).toBe(fullDist);
   });
 
-  it("focuses China Seas smoothly and zooms closer than full-globe", () => {
+  it("focuses China Seas smoothly while keeping full globe unclipped", () => {
     const f = computeSphereFocus({
       borderCompatible: true,
       lonExtent: [105, 130],
@@ -33,11 +33,11 @@ describe("Smart Regional Sphere Focus (computeSphereFocus)", () => {
     expect(f.isGlobal).toBe(false);
     expect(f.centerLon).toBeCloseTo(117.5, 1);
     expect(f.centerLat).toBeCloseTo(23.5, 1);
-    expect(f.perspDist).toBeLessThan(fullDist);
-    expect(f.perspDist).toBeGreaterThanOrEqual(1.52);
+    expect(f.orthoZoomMult).toBe(1);
+    expect(f.perspDist).toBe(fullDist);
   });
 
-  it("focuses North Atlantic cleanly in Western Hemisphere", () => {
+  it("focuses North Atlantic cleanly in Western Hemisphere without clipping", () => {
     const f = computeSphereFocus({
       borderCompatible: true,
       lonExtent: [-70, -10],
@@ -47,7 +47,8 @@ describe("Smart Regional Sphere Focus (computeSphereFocus)", () => {
     expect(f.isGlobal).toBe(false);
     expect(f.centerLon).toBeCloseTo(-40, 1);
     expect(f.centerLat).toBeCloseTo(42.5, 1);
-    expect(f.perspDist).toBeLessThan(fullDist);
+    expect(f.orthoZoomMult).toBe(1);
+    expect(f.perspDist).toBe(fullDist);
   });
 
   it("handles antimeridian-crossing Tropical Pacific (150E..240E) without jumping to Africa", () => {
@@ -131,9 +132,9 @@ describe("CF Time Units (months since / years since)", () => {
 });
 
 describe("ocean basin mask & GPU texture", () => {
-  it("keeps global basin focus at default 0° prime meridian", () => {
+  it("keeps global basin focus at default 130°E", () => {
     const global = OCEAN_BASINS.find((b) => b.id === 0);
-    expect(global?.centerLon).toBe(0);
+    expect(global?.centerLon).toBe(130);
   });
 
   it("builds a 360x180 NearestFilter R8 GPU basin mask texture encoding id*32", () => {

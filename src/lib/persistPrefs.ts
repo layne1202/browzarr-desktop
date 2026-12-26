@@ -1,6 +1,7 @@
 "use client";
 
 import { useColormapStore } from "@/stores/ColormapStore";
+import { DEFAULT_CENTRAL_LON } from "@/data/geo/projectionPresets";
 import { useGlobalStore } from "@/stores/GlobalStore";
 import { usePlotStore } from "@/stores/PlotStore";
 
@@ -184,8 +185,8 @@ export function initPersistedPrefs() {
           ...(saved.plot.depthInterpMode === "none" || saved.plot.depthInterpMode === "linear" || saved.plot.depthInterpMode === "pchip"
             ? { depthInterpMode: saved.plot.depthInterpMode }
             : {}),
-          // Always revert centralLon back to original upstream default (0° prime meridian)
-          centralLon: 0,
+          // Default global sphere view centers on 130°E
+          centralLon: DEFAULT_CENTRAL_LON,
         });
       }
       if (saved.colormap && typeof saved.colormap === "object") {

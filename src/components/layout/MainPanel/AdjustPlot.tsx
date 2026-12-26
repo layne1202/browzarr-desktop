@@ -512,8 +512,8 @@ const SpatialExtent = () => {
 const GlobalOptions = () => {
     const { t } = useT();
     const zh = t.plot === '绘图';
-    const {valueRange, showBorders, showCoastlines, showLakes, showRivers, borderColor, nanColor, nanTransparency, plotType, interpPixels, smoothSeam180, smoothSeamWidthDeg, cScale, cOffset,
-        setValueRange, setShowBorders, setShowCoastlines, setShowLakes, setShowRivers, setBorderColor, setNanColor, setNanTransparency, setInterpPixels, setSmoothSeam180, setSmoothSeamWidthDeg} = usePlotStore(useShallow(s => s))
+    const {valueRange, showBorders, showCoastlines, showLakes, showRivers, showOceanBasemap, showLandBasemap, borderColor, nanColor, nanTransparency, plotType, interpPixels, smoothSeam180, smoothSeamWidthDeg, cScale, cOffset,
+        setValueRange, setShowBorders, setShowCoastlines, setShowLakes, setShowRivers, setShowOceanBasemap, setShowLandBasemap, setBorderColor, setNanColor, setNanTransparency, setInterpPixels, setSmoothSeam180, setSmoothSeamWidthDeg} = usePlotStore(useShallow(s => s))
     const { dimNames, dimUnits } = useGlobalStore(useShallow(s => ({ dimNames: s.dimNames, dimUnits: s.dimUnits })))
     const { zIdx } = useAxisIndices()
     const isTimeVolume = plotType === 'volume' && detectVolumeAxisLayout(dimNames[zIdx], dimUnits[zIdx]) === 'time'
@@ -603,6 +603,22 @@ const GlobalOptions = () => {
                         onChange={setShowCoastlines}
                         disabled={analysisMode && Boolean(axis)}
                     />
+                    {plotType === 'sphere' && (
+                        <>
+                            <SwitchField
+                                id='show-ocean-basemap'
+                                label={zh ? '海洋底图' : 'Ocean basemap'}
+                                checked={showOceanBasemap}
+                                onChange={setShowOceanBasemap}
+                            />
+                            <SwitchField
+                                id='show-land-basemap'
+                                label={zh ? '陆地底图' : 'Land basemap'}
+                                checked={showLandBasemap}
+                                onChange={setShowLandBasemap}
+                            />
+                        </>
+                    )}
                     <SwitchField
                         id='show-lakes'
                         label={zh ? '显示湖泊' : 'Lakes (polygons)'}

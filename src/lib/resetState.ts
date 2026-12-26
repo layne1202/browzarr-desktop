@@ -86,9 +86,11 @@ export function performFullReset(): void {
     sliceDragLabel: null,
     showVectorOverlay: false,
     exportBbox: null,
-    // Default country borders OFF, coastlines ON & trigger smooth smart-focus camera reset
+    // Default country borders OFF, coastlines ON, Plan A Sphere basemaps ON & trigger smooth smart-focus camera reset
     showBorders: false,
     showCoastlines: true,
+    showOceanBasemap: true,
+    showLandBasemap: true,
     resetCamera: !plot.resetCamera,
   });
 

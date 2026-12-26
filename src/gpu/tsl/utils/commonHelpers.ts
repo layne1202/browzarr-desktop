@@ -237,7 +237,7 @@ export const sampleSurfaceColor = (localCoord: any, textureIdx: any) => {
     If( isNan.not().and( valid.not() ), () => {
         color.assign( vec4( 0. ) );
     } );
-    return { color, strength };
+    return { color, strength, isNan };
 }
 
 // Mask/border overlay (alpha >= 0) wins over the base color. Must be called inside an Fn.

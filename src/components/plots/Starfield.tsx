@@ -302,7 +302,7 @@ export const Starfield: React.FC = () => {
       const aspect = Math.max(0.4, size.width / Math.max(size.height, 1));
       // Subtle telephoto zoom parallax synced with Plot.tsx computeSphereOrthoZoom(size.height)
       const safeH = Math.max(size.height, 300);
-      const sphereRatio = Math.max(0.55, Math.min(0.861, (safeH - 160) / safeH));
+      const sphereRatio = Math.max(0.48, Math.min(0.75, (safeH - 228) / safeH));
       const refZoom = Math.max(1, 25 * sphereRatio);
       const zoomNorm = Math.max(0.25, Math.min(12, oCam.zoom / refZoom));
       const zoomScale = Math.pow(zoomNorm, 0.42);

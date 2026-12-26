@@ -54,6 +54,23 @@ const maskAndBorder = Fn( () => {
 
 const inUnitSquare = (coord: any) => all( greaterThanEqual( coord, vec2( 0.0 ) ) ).and( all( lessThanEqual( coord, vec2( 1.0 ) ) ) );
 
+const fallbackEarthColor = Fn(([mUV]: [any]) => {
+    const base = vec4(u.nanColor, u.nanAlpha).toVar('fbBase');
+    If(u.showOceanBasemap.or(u.showLandBasemap), () => {
+        //@ts-ignore level does exist on this node
+        const lm = u.maskTexture.sample(mUV).level(0).r;
+        const isOcean = lm.greaterThanEqual(0.5);
+        //@ts-ignore level does exist on this node
+        const bm = u.earthBasemapTexture.sample(mUV).level(0).rgb;
+        If(isOcean.and(u.showOceanBasemap), () => {
+            base.assign(vec4(bm, 1.0));
+        }).ElseIf(isOcean.not().and(u.showLandBasemap), () => {
+            base.assign(vec4(bm, 1.0));
+        });
+    });
+    return base;
+});
+
 const sphereColor = Fn( () => {
     const Color = vec4( 1,0,0,1 ).toVar( 'Color' );
     const aPosition = positionGeometry.toVar('aPosition');
@@ -77,7 +94,7 @@ const sphereColor = Fn( () => {
                 mappedValid.assign(remapped.z);
             });
             If(mappedValid.lessThan(0.5), () => {
-                Color.assign(vec4(u.nanColor, u.nanAlpha));
+                Color.assign(fallbackEarthColor(basinUV));
             }).Else(() => {
                 const {localCoord, textureIdx} = h.getLocalCoord(sampleCoord)
                 // Scale up
@@ -85,11 +102,15 @@ const sphereColor = Fn( () => {
                 const s = h.sampleSurfaceColor(localCoord, textureIdx);
                 If(u.basinIsolate.and(s.color.a.lessThan(0.05)), () => {
                     Color.assign(vec4(u.otherOceanColor, 1.0));
+                }).ElseIf(s.isNan.and(u.basinIsolate.not()), () => {
+                    Color.assign(fallbackEarthColor(basinUV));
                 }).Else(() => {
                     Color.assign(s.color);
                 });
             });
-        }).Else(() => {Color.assign( vec4( u.nanColor, u.nanAlpha ) )});
+        }).Else(() => {
+            Color.assign(fallbackEarthColor(basinUV));
+        });
     });
     return Color
 })
