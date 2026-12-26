@@ -7,7 +7,7 @@ import { usePlotStore } from "@/stores/PlotStore";
 import { useLanguageStore, type Language } from "@/lib/i18n";
 
 const PREFS_KEY = "browzarr-viz-prefs-v2";
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 export type PersistedPrefs = {
   schemaVersion?: number;
@@ -17,6 +17,7 @@ export type PersistedPrefs = {
   ui?: {
     theme?: "dark" | "light";
     language?: Language;
+    skippedUpdateVersion?: string | null;
   };
   plot?: {
     plotType?: string;
@@ -113,6 +114,7 @@ function buildPayload(): PersistedPrefs {
     ui: {
       theme: cachedTheme,
       language: lang === "en" ? "en" : "zh",
+      skippedUpdateVersion: p.skippedUpdateVersion ?? null,
     },
     plot: {
       plotType: p.plotType,
@@ -210,6 +212,9 @@ function applySavedPrefs(saved: PersistedPrefs) {
       if (saved.ui.language === "zh" || saved.ui.language === "en") {
         useLanguageStore.getState().setLanguage(saved.ui.language);
       }
+      if (typeof saved.ui.skippedUpdateVersion === "string" && saved.ui.skippedUpdateVersion.trim()) {
+        usePlotStore.setState({ skippedUpdateVersion: saved.ui.skippedUpdateVersion.trim().slice(0, 32) });
+      }
     }
 
     if (saved.plot && typeof saved.plot === "object") {
@@ -225,8 +230,8 @@ function applySavedPrefs(saved: PersistedPrefs) {
         showCoastlines: saved.bordersDefaultOnVer !== 2 ? true : (typeof sp.showCoastlines === "boolean" ? sp.showCoastlines : true),
         showLakes: typeof sp.showLakes === "boolean" ? sp.showLakes : false,
         showRivers: typeof sp.showRivers === "boolean" ? sp.showRivers : false,
-        // Schema v3 adds Plan A Sphere basemaps (default ON for upgrading users)
-        showOceanBasemap: schemaVer < 3 ? true : (typeof sp.showOceanBasemap === "boolean" ? sp.showOceanBasemap : true),
+        // Schema v4 sets Ocean basemap default OFF (Land stays ON)
+        showOceanBasemap: schemaVer < 4 ? false : (typeof sp.showOceanBasemap === "boolean" ? sp.showOceanBasemap : false),
         showLandBasemap: schemaVer < 3 ? true : (typeof sp.showLandBasemap === "boolean" ? sp.showLandBasemap : true),
         ...(isHexColor(sp.borderColor) ? { borderColor: sp.borderColor } : {}),
         ...(typeof sp.borderWidth === "number" ? { borderWidth: clampNum(sp.borderWidth, 0.005, 0.5, 0.05) } : {}),
@@ -286,6 +291,7 @@ function attachSubscriptions() {
       state.showRivers !== prev.showRivers ||
       state.showOceanBasemap !== prev.showOceanBasemap ||
       state.showLandBasemap !== prev.showLandBasemap ||
+      state.skippedUpdateVersion !== prev.skippedUpdateVersion ||
       state.borderColor !== prev.borderColor ||
       state.borderWidth !== prev.borderWidth ||
       state.interpPixels !== prev.interpPixels ||

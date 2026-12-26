@@ -24,17 +24,21 @@ export const UpdateModal: React.FC = () => {
   const zh = useLanguageStore((s) => s.language === "zh");
   const open = usePlotStore((s) => s.showUpdateModal);
   const setOpen = usePlotStore((s) => s.setShowUpdateModal);
+  const pendingInfo = usePlotStore((s) => s.pendingUpdateInfo);
+  const setPendingInfo = usePlotStore((s) => s.setPendingUpdateInfo);
+  const setSkippedUpdateVersion = usePlotStore((s) => s.setSkippedUpdateVersion);
 
   const [phase, setPhase] = useState<"checking" | "uptodate" | "available" | "downloading" | "error">("checking");
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const zhRef = useRef(zh);
   zhRef.current = zh;
+  const usedPendingRef = useRef(false);
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [progress, setProgress] = useState({ pct: 0, recv: 0, total: 0 });
   const [errorMsg, setErrorMsg] = useState("");
 
-  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.11.1";
+  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.12.2";
 
   const runCheck = useCallback(async () => {
     setPhase("checking");
@@ -67,10 +71,45 @@ export const UpdateModal: React.FC = () => {
     }
   }, [appVer]);
 
+  // One-shot silent update check on app launch (6s delay; no recurring background polling)
   useEffect(() => {
-    if (!open) return;
+    const bridge = (window as any).browzarrDesktop;
+    if (!bridge?.checkUpdates) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res: UpdateInfo = await bridge.checkUpdates();
+        if (cancelled || !res?.ok || !res.hasUpdate || !res.latestVersion) return;
+        const skipped = usePlotStore.getState().skippedUpdateVersion;
+        if (skipped && skipped === res.latestVersion) return;
+        if (usePlotStore.getState().showUpdateModal) return;
+        setPendingInfo(res as Record<string, any>);
+        setOpen(true);
+      } catch {
+        // Silent when offline or rate-limited
+      }
+    }, 6000);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [setOpen, setPendingInfo]);
+
+  useEffect(() => {
+    if (!open) {
+      usedPendingRef.current = false;
+      return;
+    }
+    if (pendingInfo) {
+      usedPendingRef.current = true;
+      setInfo(pendingInfo as UpdateInfo);
+      setPhase(pendingInfo.hasUpdate ? "available" : "uptodate");
+      setPendingInfo(null);
+      return;
+    }
+    if (usedPendingRef.current) return;
     runCheck();
-  }, [open, runCheck]);
+  }, [open, pendingInfo, setPendingInfo, runCheck]);
 
   useEffect(() => {
     if (!open) return;
@@ -221,6 +260,17 @@ export const UpdateModal: React.FC = () => {
                   <span />
                 )}
                 <div className="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+                    onClick={() => {
+                      if (info?.latestVersion) setSkippedUpdateVersion(info.latestVersion);
+                      setOpen(false);
+                    }}
+                  >
+                    {zh ? "跳过此版本" : "Skip"}
+                  </Button>
                   <Button size="sm" variant="ghost" className="cursor-pointer text-xs" onClick={() => setOpen(false)}>
                     {zh ? "稍后" : "Later"}
                   </Button>

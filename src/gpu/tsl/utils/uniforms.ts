@@ -39,7 +39,7 @@ export function setMapTextures(textures: (DataTexture | Data3DTexture | Texture)
 //  --- GENERAL --- //
 export const maskTexture = texture( new DataTexture() );
 export const earthBasemapTexture = texture( new Texture() );
-export const showOceanBasemap = uniform( bool(true) );
+export const showOceanBasemap = uniform( bool(false) );
 export const showLandBasemap = uniform( bool(true) );
 export const cmap = texture( new DataTexture() );
 export const remapTexture = texture( new DataTexture() );

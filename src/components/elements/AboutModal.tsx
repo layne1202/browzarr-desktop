@@ -12,7 +12,7 @@ export const AboutModal: React.FC = () => {
   const setOpen = usePlotStore((s) => s.setShowAboutModal);
   const [copied, setCopied] = useState(false);
 
-  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.12.1";
+  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.12.2";
 
   const envInfo = useMemo(() => {
     if (typeof window === "undefined") return { platform: "—", ram: "—" };

@@ -39,6 +39,8 @@ type PlotState ={
   showShortcutsModal: boolean;
   pendingMultiFiles: string[] | null;
   showUpdateModal: boolean;
+  pendingUpdateInfo: Record<string, any> | null;
+  skippedUpdateVersion: string | null;
   showAboutModal: boolean;
   profileViewer: { varName: string | null; active: boolean };
   sparseInfo: {
@@ -194,6 +196,8 @@ type PlotState ={
   setShowShortcutsModal: (v: boolean) => void;
   setPendingMultiFiles: (paths: string[] | null) => void;
   setShowUpdateModal: (v: boolean) => void;
+  setPendingUpdateInfo: (info: Record<string, any> | null) => void;
+  setSkippedUpdateVersion: (ver: string | null) => void;
   setShowAboutModal: (v: boolean) => void;
   setProfileViewer: (v: { varName: string | null; active: boolean }) => void;
   setSparseInfo: (v: PlotState['sparseInfo']) => void;
@@ -310,12 +314,14 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   showCoastlines: true,
   showLakes: false,
   showRivers: false,
-  showOceanBasemap: true,
+  showOceanBasemap: false,
   showLandBasemap: true,
   showFeedbackModal: false,
   showShortcutsModal: false,
   pendingMultiFiles: null,
   showUpdateModal: false,
+  pendingUpdateInfo: null,
+  skippedUpdateVersion: null,
   showAboutModal: false,
   profileViewer: { varName: null, active: false },
   sparseInfo: null,
@@ -556,6 +562,8 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   setShowShortcutsModal: (showShortcutsModal) => set({ showShortcutsModal }),
   setPendingMultiFiles: (pendingMultiFiles) => set({ pendingMultiFiles }),
   setShowUpdateModal: (showUpdateModal) => set({ showUpdateModal }),
+  setPendingUpdateInfo: (pendingUpdateInfo) => set({ pendingUpdateInfo }),
+  setSkippedUpdateVersion: (skippedUpdateVersion) => set({ skippedUpdateVersion }),
   setShowAboutModal: (showAboutModal) => set({ showAboutModal }),
   setProfileViewer: (profileViewer) => set({ profileViewer }),
   setSparseInfo: (sparseInfo) => set({ sparseInfo }),
