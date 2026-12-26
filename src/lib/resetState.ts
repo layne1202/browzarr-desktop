@@ -91,6 +91,7 @@ export function performFullReset(): void {
     showCoastlines: true,
     showOceanBasemap: true,
     showLandBasemap: true,
+    overRideCamera: false,
     resetCamera: !plot.resetCamera,
   });
 

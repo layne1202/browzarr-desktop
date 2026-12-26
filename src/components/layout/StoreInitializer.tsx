@@ -227,8 +227,10 @@ function StoreInitializerInner() {
 		}
 		if (bridge?.onOpenMultiFiles) {
 			const offM = bridge.onOpenMultiFiles((paths: string[]) => {
-				if (Array.isArray(paths) && paths.length > 0) {
-					loadMultiNativeNetCDF(paths).then(ok => {
+				if (Array.isArray(paths) && paths.length > 1) {
+					usePlotStore.getState().setPendingMultiFiles(paths);
+				} else if (Array.isArray(paths) && paths.length === 1) {
+					loadNativeNetCDF(paths[0]).then(ok => {
 						if (ok) {
 							useGlobalStore.setState({ variable: undefined, openVariables: true });
 							useZarrStore.getState().ReFetch();
@@ -310,6 +312,7 @@ function StoreInitializerInner() {
 					case "tool-python": prepareCleanToolMode("modal"); ps.setShowPythonExportModal(true); break;
 					case "tool-meta": prepareCleanToolMode("modal"); ps.setShowMetaModal(true); break;
 					case "tool-feedback": ps.setShowFeedbackModal(true); break;
+					case "tool-shortcuts": ps.setShowShortcutsModal(true); break;
 					case "tool-updates": ps.setShowUpdateModal(true); break;
 					case "tool-about": ps.setShowAboutModal(true); break;
 					case "tool-cmd": ps.setShowCommandPalette(true); break;
@@ -413,7 +416,6 @@ function StoreInitializerInner() {
 			/* Remove this if Julia package does not stay maintained */
 			if (searchParams.get("format") === "nc") useZarrStore.setState({useNC:true});
 		useColormapStore.getState().initializeColormap()
-		usePlotStore.setState({overRideCamera:true})
 		initializeStore();
 	}, [searchParams]);
 

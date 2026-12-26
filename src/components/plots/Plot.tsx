@@ -31,7 +31,6 @@ import { TransectLineOverlay } from '@/components/plots/TransectLineOverlay';
 import { Starfield, prewarmStarfield } from '@/components/plots/Starfield';
 import AnalysisOptions from '@/components/layout/MainPanel/AnalysisOptions';
 import { createDataTexture as reloadDataTex } from '@/gpu/textures';
-import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useAxisIndices, useDataFetcher } from '@/hooks';
 import { getAxisIndices } from '@/hooks/useAxisIndices';
 import { reproject } from '@/gpu/textures/ProjectionTexture';
@@ -512,7 +511,11 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
         const py = THREE.MathUtils.lerp(startPanY, 0, tZoom);
         spherePanRef.current = { x: px, y: py };
         applySpherePan(cam, px, py);
-      } else if (useOrtho) {
+      } else {
+        spherePanRef.current = { x: 0, y: 0 };
+        applySpherePan(cam, 0, 0);
+      }
+      if (useOrtho) {
         (cam as THREE.OrthographicCamera).updateProjectionMatrix();
       }
       controls.update();
@@ -593,7 +596,8 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       hasMounted.current = true;
       return;
     }
-    if (overRideCamera) return;
+    if (overRideCamera && !useGlobalStore.getState().plotOn) return;
+    usePlotStore.setState({ overRideCamera: false });
     if (plotType === 'flat' || isFlat) {
       startFlatRevealAnim(1400);
     } else if (plotType === 'sphere') {
@@ -930,7 +934,6 @@ const Plot = () => {
   })))
   
   //DATA LOADING
-  useKeyboardShortcuts()
   const {show, stableMetadata} = useDataFetcher()
   useEffect(()=>{
     if (analysisMode || !show) return;

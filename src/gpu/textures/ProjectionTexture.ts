@@ -173,8 +173,9 @@ function createInverseUV(
 ) {
 	// Creates an inverse UV map in canonical [-180, 180] x [-90, 90] geographic mask space
 	// (matching giveMaskUV directly with zero is360 shift ambiguity inside shaders).
-	const width = resolution*2; 
-	const height = resolution;
+	const safeRes = Math.max(64, Math.min(1024, Math.round(resolution)));
+	const width = safeRes*2; 
+	const height = safeRes;
 
 	const wrapLon180 = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180;
 	const lonPairs = Array.from(xArray, (v, idx) => ({ lon: wrapLon180(Number(v)), idx }));

@@ -28,6 +28,9 @@ import {
 import { isCvdSafeColormap } from "@/lib/colormapAdvisor";
 import { useLanguageStore } from "@/lib/i18n";
 import { BASIN_BY_ID } from "@/lib/oceanBasins";
+import { showToast } from "@/lib/toast";
+import { createDataTexture } from "@/gpu/textures";
+import { safeInvalidate } from "@/lib/safeInvalidate";
 
 const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
   const zh = useLanguageStore((s) => s.language === "zh");
@@ -41,6 +44,7 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
   );
   const colorScale = usePlotStore((s) => s.colorScale);
   const selectedBasinId = usePlotStore((s) => s.selectedBasinId);
+  const temporalMode = usePlotStore((s) => s.temporalMode);
   const unitConversion = usePlotStore((s) => s.unitConversion);
   const setUnitConversion = usePlotStore((s) => s.setUnitConversion);
   const colormapName = useColormapStore((s) => s.colormapName);
@@ -123,18 +127,8 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
 
   return (
     <>
-      <div className="colorbar place-items-center">
-        <div
-          className="colorbar-title flex items-center gap-1"
-          style={{
-            position: "absolute",
-            top: "-28px",
-            left: "50%",
-            transform: "translateX(-50%)",
-            whiteSpace: "nowrap",
-            maxWidth: "96%",
-          }}
-        >
+      <div className="colorbar">
+        <div className="colorbar-title">
           {bivariate && (
             <Button
               className="p-0 py-0 my-0"
@@ -155,7 +149,7 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
                 <button
                   type="button"
                   title={zh ? "点击切换显示单位" : "Click to convert display units"}
-                  className="inline-flex items-center px-1.5 py-0 rounded-md border border-transparent hover:border-border/70 hover:bg-accent/70 text-[13px] font-medium cursor-pointer transition-colors"
+                  className="inline-flex items-center px-1.5 py-0 rounded-md border border-dashed border-muted-foreground/40 hover:border-primary/70 hover:bg-primary/10 text-[12px] font-medium cursor-pointer transition-colors"
                 >
                   {displayUnit ? `[${displayUnit}]` : zh ? "[单位]" : "[unit]"}
                 </button>
@@ -395,6 +389,62 @@ const Colorbar = ({ metadata }: { metadata: Record<string, any> }) => {
             </PopoverContent>
           </Popover>
         )}
+      <div className="flex flex-wrap items-center justify-center gap-1 w-full">
+        {temporalMode !== "raw" && (
+          <button
+            type="button"
+            onClick={() => {
+              const p = usePlotStore.getState();
+              p.setTemporalMode("raw");
+              p.setTemporalSigMask(null);
+              if (p.origFieldMeta) {
+                useGlobalStore.setState({
+                  valueScales: [{ minVal: p.origFieldMeta.minVal, maxVal: p.origFieldMeta.maxVal }],
+                  scalingFactors: [p.origFieldMeta.scaling],
+                });
+                const cm = useColormapStore.getState();
+                cm.setFlipColormap(p.origFieldMeta.flipColormap);
+                cm.setColormapName(p.origFieldMeta.colormapName);
+                p.setOrigFieldMeta(null);
+              }
+              useAnalysisStore.setState({ analysisMode: false, analysisArray: new Uint8Array(1) });
+              p.setCScale(1);
+              p.setCOffset(0);
+              createDataTexture();
+              safeInvalidate();
+              showToast(zh ? "已还原为原始场" : "Restored raw field", "info");
+            }}
+            className="inline-flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/12 px-2 py-0 text-[10px] font-medium text-sky-300 hover:bg-sky-500/20 cursor-pointer"
+          >
+            {zh ? ({ anomaly: "月距平", detrended: "去趋势", climatology: "月气候态", trend: "趋势", annual: "多年平均", djf: "DJF", mam: "MAM", jja: "JJA", son: "SON" } as Record<string, string>)[temporalMode] ?? temporalMode : temporalMode} ×
+          </button>
+        )}
+        {selectedBasinId !== 0 && basinBadge && (
+          <button
+            type="button"
+            onClick={() => {
+              usePlotStore.getState().setSelectedBasinId(0);
+              safeInvalidate();
+              showToast(zh ? "已切换回全球范围" : "Restored global view", "info");
+            }}
+            className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/12 px-2 py-0 text-[10px] font-medium text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+          >
+            {basinBadge} ×
+          </button>
+        )}
+        {unitConversion.id !== "none" && (
+          <button
+            type="button"
+            onClick={() => {
+              setUnitConversion(IDENTITY_CONVERSION);
+              showToast(zh ? "已恢复原始单位" : "Restored source units", "info");
+            }}
+            className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-2 py-0 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+          >
+            {displayUnit} ×
+          </button>
+        )}
+      </div>
       </div>
     </>
   );

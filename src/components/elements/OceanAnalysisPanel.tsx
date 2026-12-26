@@ -31,6 +31,7 @@ import {
 import { detectVolumeAxisLayout, getSeriesAxisCapability } from "@/lib/axisOrientation";
 import { lonToSphereDir } from "@/data/geo/projectionPresets";
 import { TSDiagramView } from "./TSDiagramView";
+import { RegionBoxTab } from "./RegionBoxTab";
 
 const fmtNum = (v: number | null | undefined, digits = 2): string => {
   if (v === null || v === undefined || !Number.isFinite(v)) return "—";
@@ -308,7 +309,7 @@ export const OceanAnalysisPanel = () => {
         valueScales: [{ minVal: minV, maxVal: maxV }],
         scalingFactors: [temporalScaling],
       });
-      if (effectiveMode === "anomaly" || effectiveMode === "trend") {
+      if (effectiveMode === "anomaly" || effectiveMode === "detrended" || effectiveMode === "trend") {
         useColormapStore.getState().setColormapName("balance");
         const sym = Math.max(Math.abs(minV), Math.abs(maxV));
         const span = maxV - minV;
@@ -787,19 +788,20 @@ export const OceanAnalysisPanel = () => {
 
       {/* Segmented tabs */}
       <div className="px-3.5 pt-2.5">
-        <div className="grid grid-cols-4 gap-1 rounded-xl bg-muted/60 p-0.5">
+        <div className="grid grid-cols-5 gap-1 rounded-xl bg-muted/60 p-0.5">
           {([
             [
               "basins",
               seriesCap.seriesKind === "profile"
-                ? (zh ? "海盆廓线" : "Basins")
+                ? (zh ? "海盆" : "Basins")
                 : seriesCap.seriesKind === "timeseries"
-                  ? (zh ? "海盆序列" : "Basins")
-                  : (zh ? "海盆分区" : "Basins"),
+                  ? (zh ? "海盆" : "Basins")
+                  : (zh ? "海盆" : "Basins"),
             ],
-            ["temporal", zh ? "气候态/趋势" : "Temporal"],
-            ["ts", zh ? "T-S 图" : "T-S"],
-            ["qc", zh ? "质检直方图" : "QC"],
+            ["box", zh ? "框选" : "Box"],
+            ["temporal", zh ? "距平/趋势" : "Temporal"],
+            ["ts", zh ? "T-S" : "T-S"],
+            ["qc", zh ? "质检" : "QC"],
           ] as const).map(([key, label]) => (
             <button
               key={key}
@@ -1456,6 +1458,7 @@ export const OceanAnalysisPanel = () => {
                     ["raw", zh ? "原始场" : "Raw", true],
                     ["climatology", zh ? "月气候态" : "Climatology", isMultiTimeMerged || seriesCap.canComputeClimatology],
                     ["anomaly", zh ? "去季节距平" : "Anomaly", isMultiTimeMerged || seriesCap.canComputeClimatology],
+                    ["detrended", zh ? "去趋势残差" : "Detrended", !isMultiTimeMerged && seriesCap.canComputeClimatology],
                     ["annual", zh ? "多年平均" : "Annual Mean", isMultiTimeMerged || seriesCap.canComputeAnnualMean],
                     ["djf", zh ? "DJF 冬季" : "DJF Winter", isMultiTimeMerged || seriesCap.canComputeClimatology],
                     ["mam", zh ? "MAM 春季" : "MAM Spring", isMultiTimeMerged || seriesCap.canComputeClimatology],
@@ -1641,6 +1644,7 @@ export const OceanAnalysisPanel = () => {
         )}
 
         {oceanPanelTab === "ts" && <TSDiagramView />}
+        {oceanPanelTab === "box" && <RegionBoxTab />}
       </div>
     </div>
   );

@@ -81,6 +81,8 @@ const ExportImageSettings = () => {
     setIncludeTitle,
     setExportScale,
     triggerExportSvg,
+    triggerExportPdf,
+    triggerExportMultiPanel,
     setIncludeWatermark,
     setIncludeSubtitle,
     setSubtitle,
@@ -578,7 +580,7 @@ const ExportImageSettings = () => {
           </div>
           <div className="flex gap-1.5">
             <Button
-              variant="pink"
+              variant="default"
               className="cursor-pointer flex-1 h-8 text-xs font-semibold"
               onClick={() => {
                 EnableExport();
@@ -588,19 +590,58 @@ const ExportImageSettings = () => {
               {animate ? (zh ? "导出 MP4" : "Export MP4") : zh ? "导出 PNG" : "Export PNG"}
             </Button>
             {!animate && (
-              <Button
-                variant="outline"
-                className="cursor-pointer h-8 px-3 text-xs font-mono font-semibold"
-                title={zh ? "导出矢量 SVG（文字、网格与色标无损可编辑）" : "Export vector SVG (editable text, graticule & colorbar)"}
-                onClick={() => {
-                  EnableExport();
-                  triggerExportSvg();
-                }}
-              >
-                SVG
-              </Button>
+              <>
+                <Button
+                  variant="outline"
+                  className="cursor-pointer h-8 px-2.5 text-xs font-mono font-semibold"
+                  title={zh ? "导出矢量 SVG（文字、网格与色标无损可编辑）" : "Export vector SVG (editable text, graticule & colorbar)"}
+                  onClick={() => {
+                    EnableExport();
+                    triggerExportSvg();
+                  }}
+                >
+                  SVG
+                </Button>
+                <Button
+                  variant="outline"
+                  className="cursor-pointer h-8 px-2.5 text-xs font-mono font-semibold"
+                  title={zh ? "导出高清出版级 PDF（自动白底）" : "Export publication-grade PDF (white page)"}
+                  onClick={() => {
+                    EnableExport();
+                    triggerExportPdf();
+                  }}
+                >
+                  PDF
+                </Button>
+              </>
             )}
           </div>
+          {!animate && (
+            <div className="flex gap-1.5 pt-1">
+              <Button
+                variant="outline"
+                className="cursor-pointer flex-1 h-7 text-[11px] font-medium"
+                title={zh ? "自动采样 3 个时间/深度层合成 1×3 对比图" : "Compose 1×3 multi-panel comparison sheet"}
+                onClick={() => {
+                  EnableExport();
+                  triggerExportMultiPanel("1x3");
+                }}
+              >
+                {zh ? "1×3 组合图" : "1×3 Sheet"}
+              </Button>
+              <Button
+                variant="outline"
+                className="cursor-pointer flex-1 h-7 text-[11px] font-medium"
+                title={zh ? "自动采样 4 个时间/深度层合成 2×2 对比图" : "Compose 2×2 multi-panel comparison sheet"}
+                onClick={() => {
+                  EnableExport();
+                  triggerExportMultiPanel("2x2");
+                }}
+              >
+                {zh ? "2×2 组合图" : "2×2 Sheet"}
+              </Button>
+            </div>
+          )}
         </div>
       </PopoverContent>
     </Popover>

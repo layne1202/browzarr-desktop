@@ -2410,6 +2410,375 @@ class FastTCPServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def _normalize_lon_mask(lons: np.ndarray, lon_min: float, lon_max: float) -> np.ndarray:
+    """Boolean mask on 1D longitudes supporting both -180..180 and 0..360 and antimeridian wrap (lon_min > lon_max)."""
+    def _wrap180(a: np.ndarray) -> np.ndarray:
+        return ((a + 180.0) % 360.0) - 180.0
+    l180 = _wrap180(np.asarray(lons, dtype=np.float64))
+    lo = float(((lon_min + 180.0) % 360.0) - 180.0)
+    hi = float(((lon_max + 180.0) % 360.0) - 180.0)
+    if abs(lon_max - lon_min) >= 359.5:
+        return np.ones(l180.shape, dtype=bool)
+    if lo <= hi:
+        return (l180 >= lo) & (l180 <= hi)
+    return (l180 >= lo) | (l180 <= hi)
+
+
+def inspect_multi_files(file_paths: list[str]) -> dict[str, Any]:
+    """Fast pre-merge metadata preview: file count, variable intersection, time span, missing months, grid consistency."""
+    resolved = sorted([os.path.abspath(p) for p in file_paths if isinstance(p, str) and p.strip()], key=_natural_sort_key)
+    resolved = [p for p in resolved if os.path.isfile(p)]
+    if not resolved:
+        raise ValueError("No readable NetCDF files found")
+    kept, skipped, dates = _group_consistent_multi_files(resolved)
+    missing_months: list[str] = []
+    valid_dates = [d for d in dates if d is not None]
+    time_start = None
+    time_end = None
+    if valid_dates:
+        ym_sorted = sorted({(y, m) for (y, m, _d) in valid_dates})
+        time_start = f"{ym_sorted[0][0]:04d}-{ym_sorted[0][1]:02d}"
+        time_end = f"{ym_sorted[-1][0]:04d}-{ym_sorted[-1][1]:02d}"
+        if len(ym_sorted) >= 2:
+            ym_set = set(ym_sorted)
+            y0, m0 = ym_sorted[0]
+            y1, m1 = ym_sorted[-1]
+            span_months = (y1 - y0) * 12 + (m1 - m0)
+            if 0 < span_months <= 2400:
+                cur_y, cur_m = y0, m0
+                while (cur_y, cur_m) <= (y1, m1) and len(missing_months) < 100:
+                    if (cur_y, cur_m) not in ym_set:
+                        missing_months.append(f"{cur_y:04d}-{cur_m:02d}")
+                    cur_m += 1
+                    if cur_m > 12:
+                        cur_m = 1
+                        cur_y += 1
+
+    # Check header consistency on first, middle, and last kept file
+    probe_indices = sorted({0, len(kept) // 2, len(kept) - 1})
+    common_vars: set[str] | None = None
+    grid_shapes: list[dict[str, list[int]]] = []
+    grid_consistent = True
+    warnings: list[str] = []
+    first_meta: dict[str, Any] = {}
+    for idx in probe_indices:
+        handle = _open_nc_unicode_safe(kept[idx])
+        try:
+            ds = handle[0]
+            with NC_GLOBAL_LOCK:
+                vars_now: dict[str, list[int]] = {}
+                for vname, vobj in ds.variables.items():
+                    if len(vobj.dimensions) >= 2:
+                        vars_now[vname] = [int(s) for s in vobj.shape]
+                if common_vars is None:
+                    common_vars = set(vars_now.keys())
+                    first_meta = vars_now
+                else:
+                    common_vars &= set(vars_now.keys())
+                    for k in list(common_vars):
+                        # Allow differing length only on time dimension (index 0)
+                        s0 = first_meta.get(k, [])
+                        s1 = vars_now.get(k, [])
+                        if len(s0) != len(s1) or s0[1:] != s1[1:]:
+                            grid_consistent = False
+                grid_shapes.append(vars_now)
+        finally:
+            _close_cached_handle(handle)
+    if skipped:
+        warnings.append(f"Auto-skipped {len(skipped)} file(s) with different naming pattern")
+    if not grid_consistent:
+        warnings.append("Detected differing spatial grid shapes across sampled files")
+    if missing_months:
+        warnings.append(f"Detected {len(missing_months)} missing month(s) in sequence")
+
+    sample_var = sorted(common_vars)[0] if common_vars else None
+    return {
+        "totalInput": len(resolved),
+        "keptCount": len(kept),
+        "skippedFiles": skipped[:20],
+        "keptPaths": kept,
+        "timeStart": time_start,
+        "timeEnd": time_end,
+        "missingMonths": missing_months,
+        "missingCount": len(missing_months),
+        "commonVars": sorted(common_vars)[:60] if common_vars else [],
+        "sampleShape": first_meta.get(sample_var) if sample_var else None,
+        "gridConsistent": grid_consistent,
+        "warnings": warnings,
+    }
+
+
+def _find_spatial_axes(entry: dict[str, Any], var_name: str) -> tuple[int, int, int | None, int | None, np.ndarray, np.ndarray, list[str]]:
+    info = entry["metaByName"].get(var_name)
+    if not info:
+        raise KeyError(f"Variable not found: {var_name}")
+    dims = info["dimensions"]
+    lat_ax = -1
+    lon_ax = -1
+    time_ax: int | None = None
+    depth_ax: int | None = None
+    for i, d in enumerate(dims):
+        dl = d.lower()
+        if dl in ("lat", "latitude", "y", "nav_lat"):
+            lat_ax = i
+        elif dl in ("lon", "longitude", "x", "nav_lon"):
+            lon_ax = i
+        elif dl.startswith("time") or dl in ("t",):
+            time_ax = i
+        elif dl in ("depth", "dep", "lev", "level", "z", "plev", "pressure"):
+            depth_ax = i
+    if lat_ax < 0 or lon_ax < 0:
+        if len(dims) >= 2:
+            lat_ax = len(dims) - 2
+            lon_ax = len(dims) - 1
+        else:
+            raise ValueError(f"Variable {var_name} does not have 2D spatial axes")
+    lats = _get_cached_coord_1d(entry, dims[lat_ax], info["shape"][lat_ax])
+    lons = _get_cached_coord_1d(entry, dims[lon_ax], info["shape"][lon_ax])
+    return lat_ax, lon_ax, time_ax, depth_ax, np.asarray(lats, dtype=np.float64), np.asarray(lons, dtype=np.float64), dims
+
+
+def compute_region_stats(entry: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    var_name = str(body["variable"])
+    lat_min = float(body.get("latMin", -90.0))
+    lat_max = float(body.get("latMax", 90.0))
+    lon_min = float(body.get("lonMin", -180.0))
+    lon_max = float(body.get("lonMax", 180.0))
+    if lat_min > lat_max:
+        lat_min, lat_max = lat_max, lat_min
+    depth_idx = int(body["depthIdx"]) if body.get("depthIdx") is not None else 0
+    time_idx = int(body["timeIdx"]) if body.get("timeIdx") is not None else 0
+
+    info = entry["metaByName"].get(var_name)
+    if not info:
+        raise KeyError(f"Variable not found: {var_name}")
+    lat_ax, lon_ax, time_ax, depth_ax, lats, lons, dims = _find_spatial_axes(entry, var_name)
+    shape = info["shape"]
+    lat_mask = (lats >= lat_min) & (lats <= lat_max)
+    lon_mask = _normalize_lon_mask(lons, lon_min, lon_max)
+    lat_indices = np.nonzero(lat_mask)[0]
+    lon_indices = np.nonzero(lon_mask)[0]
+    if lat_indices.size == 0 or lon_indices.size == 0:
+        raise ValueError("Selected bounding box contains no grid points")
+
+    # Read 2D active slice for instantaneous summary stats
+    starts = [0] * len(shape)
+    counts = [1] * len(shape)
+    starts[lat_ax] = 0
+    counts[lat_ax] = shape[lat_ax]
+    starts[lon_ax] = 0
+    counts[lon_ax] = shape[lon_ax]
+    if depth_ax is not None:
+        starts[depth_ax] = max(0, min(shape[depth_ax] - 1, depth_idx))
+    if time_ax is not None:
+        starts[time_ax] = max(0, min(shape[time_ax] - 1, time_idx))
+    arr, _, _ = read_var_array_binary(entry, var_name, starts, counts)
+    arr2d = np.squeeze(arr)
+    if arr2d.ndim != 2:
+        raise ValueError(f"Expected 2D slice, got shape {arr.shape}")
+    if lat_ax > lon_ax:
+        arr2d = arr2d.T
+    sub = np.asarray(arr2d[np.ix_(lat_indices, lon_indices)], dtype=np.float64)
+    w_lat = np.maximum(0.0, np.cos(np.deg2rad(lats[lat_indices])))
+    w2d = np.broadcast_to(w_lat[:, None], sub.shape)
+    fin = np.isfinite(sub)
+    valid_count = int(fin.sum())
+    if valid_count == 0:
+        return {
+            "variable": var_name,
+            "latMin": lat_min, "latMax": lat_max, "lonMin": lon_min, "lonMax": lon_max,
+            "validCount": 0, "totalCount": int(sub.size),
+            "mean": None, "std": None, "min": None, "max": None,
+            "seriesLabels": [], "seriesValues": [], "seasonalCycle": None, "trendPerDecade": None, "pValue": None,
+        }
+    fv = sub[fin]
+    fw = w2d[fin]
+    wsum = float(fw.sum())
+    wmean = float((fv * fw).sum() / wsum) if wsum > 0 else float(fv.mean())
+    wvar = float(((fv - wmean) ** 2 * fw).sum() / wsum) if wsum > 0 else float(fv.var())
+    wstd = math.sqrt(max(0.0, wvar))
+
+    # Optional time series & trend across up to 120 evenly sampled steps
+    labels: list[str] = []
+    series_vals: list[float | None] = []
+    seasonal: list[float | None] | None = None
+    trend_dec: float | None = None
+    p_val: float | None = None
+    if time_ax is not None and shape[time_ax] >= 2:
+        nt = shape[time_ax]
+        max_steps = int(body.get("maxSteps", 120))
+        stride = max(1, math.ceil(nt / max(12, max_steps)))
+        t_indices = list(range(0, nt, stride))
+        recs = _get_session_time_records(entry)
+        months_seen: list[int] = []
+        frac_years: list[float] = []
+        for ti in t_indices:
+            st = list(starts)
+            st[time_ax] = ti
+            a_t, _, _ = read_var_array_binary(entry, var_name, st, counts)
+            a2 = np.squeeze(a_t)
+            if lat_ax > lon_ax and a2.ndim == 2:
+                a2 = a2.T
+            sb = np.asarray(a2[np.ix_(lat_indices, lon_indices)], dtype=np.float64)
+            fn = np.isfinite(sb)
+            if fn.any():
+                wf = w2d[fn]
+                ws = float(wf.sum())
+                mv = float((sb[fn] * wf).sum() / ws) if ws > 0 else float(sb[fn].mean())
+                series_vals.append(_finite_or_none(mv, 6))
+            else:
+                series_vals.append(None)
+            if ti < len(recs):
+                labels.append(str(recs[ti].get("label", ti)))
+                months_seen.append(int(recs[ti].get("month", (ti % 12) + 1)))
+                frac_years.append(float(recs[ti].get("fracYear", ti / 12.0)))
+            else:
+                labels.append(f"t={ti}")
+                months_seen.append((ti % 12) + 1)
+                frac_years.append(ti / 12.0)
+
+        # Seasonal cycle (12 months)
+        if len(series_vals) >= 12:
+            msums = [0.0] * 12
+            mcnts = [0] * 12
+            for m, v in zip(months_seen, series_vals):
+                if v is not None and 1 <= m <= 12:
+                    msums[m - 1] += v
+                    mcnts[m - 1] += 1
+            seasonal = [_finite_or_none(msums[i] / mcnts[i], 6) if mcnts[i] > 0 else None for i in range(12)]
+
+        # OLS linear trend per decade
+        pts = [(x, y) for x, y in zip(frac_years, series_vals) if y is not None and math.isfinite(x)]
+        if len(pts) >= 4:
+            xs = np.asarray([p[0] for p in pts], dtype=np.float64)
+            ys = np.asarray([p[1] for p in pts], dtype=np.float64)
+            mx, my = float(xs.mean()), float(ys.mean())
+            sxx = float(((xs - mx) ** 2).sum())
+            if sxx > 1e-12:
+                sxy = float(((xs - mx) * (ys - my)).sum())
+                slope = sxy / sxx
+                trend_dec = _finite_or_none(slope * 10.0, 6)
+                sse = float(((ys - (my + slope * (xs - mx))) ** 2).sum())
+                df = len(pts) - 2
+                se = math.sqrt(max(0.0, sse) / max(1, df) / sxx)
+                if se > 1e-12:
+                    p_val = _finite_or_none(_approx_two_tailed_p(abs(slope) / se, df), 6)
+
+    unit_val = str(info.get("attributes", {}).get("units", "") or "")
+    return {
+        "variable": var_name,
+        "unit": unit_val,
+        "latMin": lat_min, "latMax": lat_max, "lonMin": lon_min, "lonMax": lon_max,
+        "validCount": valid_count,
+        "totalCount": int(sub.size),
+        "gridRows": int(lat_indices.size),
+        "gridCols": int(lon_indices.size),
+        "mean": _finite_or_none(wmean, 6),
+        "std": _finite_or_none(wstd, 6),
+        "min": _finite_or_none(float(fv.min()), 6),
+        "max": _finite_or_none(float(fv.max()), 6),
+        "seriesLabels": labels,
+        "seriesValues": series_vals,
+        "seasonalCycle": seasonal,
+        "trendPerDecade": trend_dec,
+        "pValue": p_val,
+    }
+
+
+def crop_export_netcdf(entry: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    """Crop variable to lat/lon box (and optional single depth/time or full range) and write a valid CF-1.8 NetCDF4 file."""
+    var_name = str(body["variable"])
+    out_path = str(body.get("outPath", "")).strip()
+    if not out_path:
+        raise ValueError("Missing outPath")
+    resolved_out = os.path.abspath(out_path)
+    parent = os.path.dirname(resolved_out)
+    if not os.path.isdir(parent):
+        raise ValueError(f"Output directory does not exist: {parent}")
+
+    lat_min = float(body.get("latMin", -90.0))
+    lat_max = float(body.get("latMax", 90.0))
+    lon_min = float(body.get("lonMin", -180.0))
+    lon_max = float(body.get("lonMax", 180.0))
+    if lat_min > lat_max:
+        lat_min, lat_max = lat_max, lat_min
+
+    info = entry["metaByName"].get(var_name)
+    if not info:
+        raise KeyError(f"Variable not found: {var_name}")
+    lat_ax, lon_ax, time_ax, depth_ax, lats, lons, dims = _find_spatial_axes(entry, var_name)
+    shape = info["shape"]
+    lat_indices = np.nonzero((lats >= lat_min) & (lats <= lat_max))[0]
+    lon_indices = np.nonzero(_normalize_lon_mask(lons, lon_min, lon_max))[0]
+    if lat_indices.size == 0 or lon_indices.size == 0:
+        raise ValueError("Selected bounding box contains no grid points")
+
+    starts = [0] * len(shape)
+    counts = list(shape)
+    if body.get("timeIdx") is not None and time_ax is not None:
+        starts[time_ax] = max(0, min(shape[time_ax] - 1, int(body["timeIdx"])))
+        counts[time_ax] = 1
+    if body.get("depthIdx") is not None and depth_ax is not None:
+        starts[depth_ax] = max(0, min(shape[depth_ax] - 1, int(body["depthIdx"])))
+        counts[depth_ax] = 1
+
+    # Read full lat/lon range so antimeridian wrapping works cleanly via np.take
+    arr, _, _ = read_var_array_binary(entry, var_name, starts, counts)
+    arr = np.take(arr, lat_indices, axis=lat_ax)
+    arr = np.take(arr, lon_indices, axis=lon_ax)
+
+    out_var_name = re.sub(r"[^a-zA-Z0-9_]", "_", os.path.basename(var_name)) or "data"
+    with NC_GLOBAL_LOCK:
+        with nc.Dataset(resolved_out, "w", format="NETCDF4") as dst:
+            dst.Conventions = "CF-1.8"
+            dst.title = f"Pelagic cropped subset of {var_name}"
+            dst.history = f"Cropped lat [{lat_min}, {lat_max}], lon [{lon_min}, {lon_max}] by Pelagic"
+            for i, dname in enumerate(dims):
+                safe_d = re.sub(r"[^a-zA-Z0-9_]", "_", dname) or f"dim{i}"
+                dst.createDimension(safe_d, int(arr.shape[i]))
+                cvar = dst.createVariable(safe_d, "f8", (safe_d,))
+                if i == lat_ax:
+                    cvar[:] = lats[lat_indices]
+                    cvar.units = "degrees_north"
+                elif i == lon_ax:
+                    cvar[:] = lons[lon_indices]
+                    cvar.units = "degrees_east"
+                else:
+                    if i == time_ax and entry.get("multi") is not None:
+                        try:
+                            coord_arr, _, _ = read_var_array_binary(entry, dname, None, None)
+                            coord_full = np.asarray(coord_arr, dtype=np.float64).ravel()
+                        except Exception:
+                            recs = _get_session_time_records(entry)
+                            if len(recs) == shape[i]:
+                                coord_full = np.asarray([float(r.get("cfNum", idx)) for idx, r in enumerate(recs)], dtype=np.float64)
+                            else:
+                                coord_full = np.arange(shape[i], dtype=np.float64)
+                    else:
+                        coord_full = _get_cached_coord_1d(entry, dname, shape[i])
+                    if coord_full.size != shape[i]:
+                        coord_full = np.arange(shape[i], dtype=np.float64)
+                    cvar[:] = np.asarray(coord_full[starts[i] : starts[i] + counts[i]], dtype=np.float64)
+                    dmeta = info["dims"][i] if i < len(info["dims"]) else {}
+                    if dmeta.get("units"):
+                        cvar.units = str(dmeta["units"])
+                    if dmeta.get("calendar"):
+                        cvar.calendar = str(dmeta["calendar"])
+            safe_dims = tuple(re.sub(r"[^a-zA-Z0-9_]", "_", d) or f"dim{i}" for i, d in enumerate(dims))
+            vout = dst.createVariable(out_var_name, "f4", safe_dims, zlib=True, complevel=2, fill_value=np.float32(np.nan))
+            vout[:] = np.asarray(arr, dtype=np.float32)
+            attrs = info.get("attributes", {})
+            for k in ("long_name", "standard_name", "units", "comment"):
+                if k in attrs and attrs[k] is not None:
+                    vout.setncattr(k, str(attrs[k]))
+
+    return {
+        "outPath": resolved_out,
+        "bytesWritten": int(os.path.getsize(resolved_out)),
+        "shape": [int(s) for s in arr.shape],
+    }
+
+
 class BrowzarrHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -2489,6 +2858,27 @@ class BrowzarrHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Missing paths list"})
                     return
                 res = store.open_multi(paths)
+                self._send_json(HTTPStatus.OK, {"ok": True, **res})
+                return
+
+            if path == "/api/nc/inspect_multi":
+                paths = body.get("paths", [])
+                if not isinstance(paths, list) or not paths:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Missing paths list"})
+                    return
+                res = inspect_multi_files(paths)
+                self._send_json(HTTPStatus.OK, {"ok": True, **res})
+                return
+
+            if path == "/api/nc/region_stats":
+                entry = store.get(body["sessionId"])
+                res = compute_region_stats(entry, body)
+                self._send_json(HTTPStatus.OK, {"ok": True, **res})
+                return
+
+            if path == "/api/nc/crop_export":
+                entry = store.get(body["sessionId"])
+                res = crop_export_netcdf(entry, body)
                 self._send_json(HTTPStatus.OK, {"ok": True, **res})
                 return
 

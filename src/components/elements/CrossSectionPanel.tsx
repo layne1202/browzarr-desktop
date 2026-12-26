@@ -29,6 +29,7 @@ import { detectVolumeAxisLayout } from "@/lib/axisOrientation";
 import { decodeCFTime } from "@/lib/oceanAnalytics";
 import { beautifyScientificText, computeNiceLinearTicks } from "@/lib/figureExport";
 import { applyUnitConversion, formatConvertedUnit } from "@/lib/unitConversion";
+import { normalizeTempToC, sigmaTheta } from "@/lib/seawater";
 
 const DEPTH_NAME_RE = /^(depth|dep|lev|level|z|plev|pres|pressure|altitude|alt|sigma|eta|s_rho)$/i;
 const DEPTH_UNIT_RE = /^(m|meters?|metres?|km|dbar|decibar|hpa|pa|mbar)$/i;
@@ -269,6 +270,97 @@ export const CrossSectionPanel = () => {
 
   const [smooth, setSmooth] = useState(true);
   const [showContours, setShowContours] = useState(true);
+  const [showOmzLines, setShowOmzLines] = useState(false);
+  const [showSigma0, setShowSigma0] = useState(false);
+  const [showMldLine, setShowMldLine] = useState(false);
+  const [sigmaGrid, setSigmaGrid] = useState<{ data: Float32Array; rows: number; cols: number } | null>(null);
+  const [mldCurve, setMldCurve] = useState<(number | null)[] | null>(null);
+
+  const isOxygenVar = useMemo(() => {
+    const vn = (variable ?? "").toLowerCase();
+    const un = (units[0] ?? "").toLowerCase();
+    return /(^|_)(o2|oxy|doxy|oxygen)(_|$)/i.test(vn) || un.includes("umol") || un.includes("μmol");
+  }, [variable, units]);
+
+  const companionTS = useMemo(() => {
+    const vars = useGlobalStore.getState().variables || [];
+    const tName = vars.find((v) => /^(thetao|temp|temperature|t_an|to|t)$/i.test(v)) ?? null;
+    const sName = vars.find((v) => /^(so|sal|salinity|s_an|psal|s)$/i.test(v)) ?? null;
+    return { tName, sName };
+  }, [variable]);
+
+  // Fetch matching 2D slice of companion T/S on demand for σ₀ isopycnals & MLD line
+  useEffect(() => {
+    if ((!showSigma0 && !showMldLine) || !showCrossSection || crossSectionAxis === "z" || crossSectionAxis === "transect") {
+      setSigmaGrid(null);
+      setMldCurve(null);
+      return;
+    }
+    const { tName, sName } = companionTS;
+    const ncMod = useZarrStore.getState().ncModule as any;
+    if (!tName || !sName || !ncMod?.getSlicedVariableArray) {
+      setSigmaGrid(null);
+      setMldCurve(null);
+      return;
+    }
+    const nz = dataShape[0] ?? 1;
+    const ny = dataShape[1] ?? 1;
+    const nx = dataShape[2] ?? 1;
+    if (nz < 2 || dataShape.length < 3) return;
+    const starts = [0, 0, 0];
+    const counts = [nz, ny, nx];
+    if (crossSectionAxis === "x") {
+      starts[2] = Math.max(0, Math.min(nx - 1, Math.round(sliceXPos * (nx - 1))));
+      counts[2] = 1;
+    } else {
+      starts[1] = Math.max(0, Math.min(ny - 1, Math.round(sliceYPos * (ny - 1))));
+      counts[1] = 1;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const [tArr, sArr, tMeta] = await Promise.all([
+          ncMod.getSlicedVariableArray(tName, starts, counts) as Promise<Float32Array>,
+          ncMod.getSlicedVariableArray(sName, starts, counts) as Promise<Float32Array>,
+          ncMod.getVariableInfo?.(tName),
+        ]);
+        if (cancelled) return;
+        const rows = nz;
+        const cols = crossSectionAxis === "x" ? ny : nx;
+        const tUnit = String(tMeta?.attributes?.units ?? "");
+        const sig = new Float32Array(rows * cols);
+        for (let i = 0; i < rows * cols; i++) {
+          const tc = normalizeTempToC(Number(tArr[i]), tUnit);
+          const sv = Number(sArr[i]);
+          sig[i] = sigmaTheta(sv, tc);
+        }
+        setSigmaGrid({ data: sig, rows, cols });
+        const curve: (number | null)[] = new Array(cols).fill(null);
+        for (let c = 0; c < cols; c++) {
+          let refR = 0;
+          for (let r = 0; r < rows; r++) {
+            if (Number.isFinite(sig[r * cols + c])) { refR = r; break; }
+          }
+          const refSig = sig[refR * cols + c];
+          if (!Number.isFinite(refSig)) continue;
+          for (let r = refR + 1; r < rows; r++) {
+            const curSig = sig[r * cols + c];
+            if (Number.isFinite(curSig) && curSig - refSig >= 0.03) {
+              curve[c] = r / Math.max(1, rows - 1);
+              break;
+            }
+          }
+        }
+        setMldCurve(curve);
+      } catch {
+        if (!cancelled) {
+          setSigmaGrid(null);
+          setMldCurve(null);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [showSigma0, showMldLine, showCrossSection, crossSectionAxis, sliceXPos, sliceYPos, companionTS, dataShape, zArray]);
   const [contourMode, setContourMode] = useState<"auto" | "step" | "values">("auto");
   const [contourCount, setContourCount] = useState<number>(8);
   const [contourRangeSrc, setContourRangeSrc] = useState<"slice" | "colorbar">("slice");
@@ -711,6 +803,89 @@ export const CrossSectionPanel = () => {
       ctx.restore();
     }
 
+    // OMZ (20 / 60 µmol/kg) oxygen minimum zone reference contours
+    if (showOmzLines && isOxygenVar) {
+      const omzContours = computeContours(mappedGrid, drawRows, drawCols, [20, 60]);
+      const sxO = plotW / Math.max(drawCols - 1, 1);
+      const syO = plotH / Math.max(drawRows - 1, 1);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padL, padT, plotW, plotH);
+      ctx.clip();
+      for (const lvl of omzContours) {
+        ctx.strokeStyle = lvl.level <= 25 ? "rgba(244, 63, 94, 0.95)" : "rgba(251, 191, 36, 0.95)";
+        ctx.lineWidth = lvl.level <= 25 ? 1.8 : 1.4;
+        ctx.setLineDash(lvl.level <= 25 ? [] : [5, 3]);
+        ctx.beginPath();
+        for (const seg of lvl.segments) {
+          ctx.moveTo(padL + seg.x0 * sxO, padT + seg.y0 * syO);
+          ctx.lineTo(padL + seg.x1 * sxO, padT + seg.y1 * syO);
+        }
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // σ₀ isopycnal reference contours & MLD dashed curve (from companion T & S)
+    if ((showSigma0 || showMldLine) && sigmaGrid && crossSectionAxis !== "z" && crossSectionAxis !== "transect") {
+      const { data: sd, rows: sr, cols: sc } = sigmaGrid;
+      const sxS = plotW / Math.max(sc - 1, 1);
+      const syS = plotH / Math.max(sr - 1, 1);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padL, padT, plotW, plotH);
+      ctx.clip();
+      if (showSigma0) {
+        const sigLevels = [22, 23, 24, 24.5, 25, 25.5, 26, 26.5, 27, 27.5, 27.8];
+        const sigContours = computeContours(sd, sr, sc, sigLevels);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+        ctx.lineWidth = 1.15;
+        ctx.setLineDash([]);
+        for (const lvl of sigContours) {
+          ctx.beginPath();
+          for (const seg of lvl.segments) {
+            const y0 = shouldInvertVert ? padT + seg.y0 * syS : padT + plotH - seg.y0 * syS;
+            const y1 = shouldInvertVert ? padT + seg.y1 * syS : padT + plotH - seg.y1 * syS;
+            ctx.moveTo(padL + seg.x0 * sxS, y0);
+            ctx.lineTo(padL + seg.x1 * sxS, y1);
+          }
+          ctx.stroke();
+          if (lvl.segments.length >= 2) {
+            const mid = lvl.segments[Math.floor(lvl.segments.length / 2)];
+            const lx = padL + ((mid.x0 + mid.x1) * 0.5) * sxS;
+            const lyRaw = ((mid.y0 + mid.y1) * 0.5) * syS;
+            const ly = shouldInvertVert ? padT + lyRaw : padT + plotH - lyRaw;
+            ctx.font = "600 9px system-ui, sans-serif";
+            ctx.strokeStyle = "rgba(15, 23, 42, 0.85)";
+            ctx.lineWidth = 2.6;
+            ctx.strokeText(`σ₀ ${lvl.level}`, lx, ly);
+            ctx.fillStyle = "#ffffff";
+            ctx.fillText(`σ₀ ${lvl.level}`, lx, ly);
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+            ctx.lineWidth = 1.15;
+          }
+        }
+      }
+      if (showMldLine && mldCurve && mldCurve.length === sc) {
+        ctx.strokeStyle = "#fbbf24";
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([6, 3]);
+        ctx.beginPath();
+        let pen = false;
+        for (let c = 0; c < sc; c++) {
+          const f = mldCurve[c];
+          if (f === null) { pen = false; continue; }
+          const px = padL + c * sxS;
+          const py = shouldInvertVert ? padT + f * plotH : padT + (1 - f) * plotH;
+          if (!pen) { ctx.moveTo(px, py); pen = true; } else { ctx.lineTo(px, py); }
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    }
+
     // Plot border frame
     ctx.strokeStyle = cFrame;
     ctx.lineWidth = 1;
@@ -844,7 +1019,7 @@ export const CrossSectionPanel = () => {
     }
   }, [
     section, colormap, colormapName, flipColormap, nanColor, cScale, cOffset,
-    smooth, showContours, contourMode, contourCount, contourRangeSrc, contourStepInput, contourValuesInput, contourShowLabels, contourDashNeg, contourColorMode,
+    smooth, showContours, showOmzLines, showSigma0, showMldLine, sigmaGrid, mldCurve, isOxygenVar, contourMode, contourCount, contourRangeSrc, contourStepInput, contourValuesInput, contourShowLabels, contourDashNeg, contourColorMode,
     shouldInvertVert, effectiveDepthMode, zMetrics,
     crossSectionAxis, isHorizSlice, yAsc, alignedY, fixedDimName, fixedCoordLabel, horizArray, horizName, horizUnit,
     vertName, vertUnit, variable, units, zh, transectPoints, isDepthVol, depthInterpMode, isLightTheme, unitConversion,
@@ -1304,19 +1479,71 @@ export const CrossSectionPanel = () => {
 
           <span className="w-px h-4 bg-border/80" />
 
-          {/* Compact toggles (display smoothing is hidden on time axis so discrete time steps stay raw) */}
+          {/* Decluttered options popover (smoothing + physical reference overlays) */}
           <div className="inline-flex items-center gap-1">
-            {isDepthVol && (
-              <button
-                type="button"
-                onClick={() => setSmooth((s) => !s)}
-                title={zh ? "二维画布平滑抗锯齿（区别于上方深度垂向插值：原层/线性/PCHIP）" : "2D display smoothing (separate from vertical depth interpolation)"}
-                className={`h-6 px-2 rounded-md text-[10.5px] font-medium border cursor-pointer transition-all ${
-                  smooth ? "bg-primary/10 text-primary border-primary/25" : "bg-transparent text-muted-foreground border-border/70 hover:text-foreground"
-                }`}
-              >
-                {zh ? "平滑" : "Smooth"}
-              </button>
+            {(isDepthVol || isOxygenVar || (companionTS.tName && companionTS.sName && crossSectionAxis !== "z" && crossSectionAxis !== "transect")) && (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    title={zh ? "显示与物理参考线选项（平滑 / OMZ / σ₀ / MLD）" : "Display & reference overlays"}
+                    className={`h-6 px-2 rounded-md text-[10.5px] font-medium border cursor-pointer transition-all inline-flex items-center gap-1 ${
+                      (showOmzLines || showSigma0 || showMldLine || (isDepthVol && smooth))
+                        ? "bg-primary/12 text-primary border-primary/30"
+                        : "bg-transparent text-muted-foreground border-border/70 hover:text-foreground"
+                    }`}
+                  >
+                    <SlidersHorizontal className="size-3" />
+                    <span>{zh ? "选项" : "Opts"}</span>
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent
+                  align="end"
+                  sideOffset={6}
+                  className="w-[216px] p-2.5 rounded-xl border border-border bg-popover/95 backdrop-blur-xl text-popover-foreground shadow-2xl space-y-1.5 text-[11px] z-[80]"
+                >
+                  {isDepthVol && (
+                    <button
+                      type="button"
+                      onClick={() => setSmooth((s) => !s)}
+                      className={`w-full h-7 px-2.5 rounded-lg flex items-center justify-between cursor-pointer transition-colors ${smooth ? "bg-primary/15 text-primary" : "hover:bg-muted/60 text-foreground"}`}
+                    >
+                      <span>{zh ? "二维平滑抗锯齿" : "2D Smoothing"}</span>
+                      <span className="font-mono text-[10px]">{smooth ? "ON" : "OFF"}</span>
+                    </button>
+                  )}
+                  {isOxygenVar && (
+                    <button
+                      type="button"
+                      onClick={() => setShowOmzLines((s) => !s)}
+                      className={`w-full h-7 px-2.5 rounded-lg flex items-center justify-between cursor-pointer transition-colors ${showOmzLines ? "bg-rose-500/18 text-rose-300" : "hover:bg-muted/60 text-foreground"}`}
+                    >
+                      <span>{zh ? "OMZ 阈值线 (20/60)" : "OMZ Lines (20/60)"}</span>
+                      <span className="font-mono text-[10px]">{showOmzLines ? "ON" : "OFF"}</span>
+                    </button>
+                  )}
+                  {companionTS.tName && companionTS.sName && crossSectionAxis !== "z" && crossSectionAxis !== "transect" && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowSigma0((s) => !s)}
+                        className={`w-full h-7 px-2.5 rounded-lg flex items-center justify-between cursor-pointer transition-colors ${showSigma0 ? "bg-sky-500/18 text-sky-300" : "hover:bg-muted/60 text-foreground"}`}
+                      >
+                        <span>{zh ? "σ₀ 等密线 (T/S)" : "σ₀ Isopycnals"}</span>
+                        <span className="font-mono text-[10px]">{showSigma0 ? "ON" : "OFF"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowMldLine((s) => !s)}
+                        className={`w-full h-7 px-2.5 rounded-lg flex items-center justify-between cursor-pointer transition-colors ${showMldLine ? "bg-amber-500/18 text-amber-300" : "hover:bg-muted/60 text-foreground"}`}
+                      >
+                        <span>{zh ? "MLD 混合层深度" : "MLD Depth"}</span>
+                        <span className="font-mono text-[10px]">{showMldLine ? "ON" : "OFF"}</span>
+                      </button>
+                    </>
+                  )}
+                </PopoverContent>
+              </Popover>
             )}
             <div className="inline-flex items-center">
               <button
@@ -1643,7 +1870,7 @@ export const CrossSectionPanel = () => {
                     setEditingCoord(true);
                   }}
                   title={zh ? "点击输入数值后按回车（支持如 120、-60、120W、500m）" : "Click to type exact coordinate and press Enter"}
-                  className="text-foreground font-mono px-1 py-0.5 rounded hover:bg-muted/80 hover:text-primary border border-transparent hover:border-border/60 cursor-pointer transition-colors"
+                  className="text-foreground font-mono px-1.5 py-0.5 rounded border border-dashed border-border/70 hover:border-primary/70 hover:bg-primary/10 hover:text-primary cursor-pointer transition-colors"
                 >
                   {fixedCoordLabel}
                 </button>
@@ -1656,7 +1883,13 @@ export const CrossSectionPanel = () => {
               step={1 / Math.max(sliceLen - 1, 1)}
               value={pos}
               onChange={(e) => setPos(parseFloat(e.target.value))}
-              className="flex-1 accent-primary cursor-pointer"
+              onWheel={(e) => {
+                e.preventDefault();
+                const d = (e.shiftKey ? 0.25 : 1) / Math.max(sliceLen - 1, 1);
+                setPos(Math.max(0, Math.min(1, pos + (e.deltaY < 0 ? d : -d))));
+              }}
+              className="flex-1 h-1.5 accent-primary cursor-pointer"
+              title={zh ? "滚动滚轮可精细微调（按住 Shift 更细）" : "Scroll to fine-tune (hold Shift for finer step)"}
             />
           </>
         )}

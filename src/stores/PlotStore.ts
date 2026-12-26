@@ -36,6 +36,8 @@ type PlotState ={
   showOceanBasemap: boolean;
   showLandBasemap: boolean;
   showFeedbackModal: boolean;
+  showShortcutsModal: boolean;
+  pendingMultiFiles: string[] | null;
   showUpdateModal: boolean;
   showAboutModal: boolean;
   profileViewer: { varName: string | null; active: boolean };
@@ -89,9 +91,9 @@ type PlotState ={
   probePinned: boolean;
   // Ocean Analysis Panel, Basins & Temporal Mode (Items 2, 3, 5) + T-S Diagram
   showOceanPanel: boolean;
-  oceanPanelTab: 'basins' | 'temporal' | 'qc' | 'ts';
+  oceanPanelTab: 'basins' | 'temporal' | 'qc' | 'ts' | 'box';
   selectedBasinId: number;
-  temporalMode: 'raw' | 'climatology' | 'anomaly' | 'annual' | 'djf' | 'mam' | 'jja' | 'son' | 'trend';
+  temporalMode: 'raw' | 'climatology' | 'anomaly' | 'detrended' | 'annual' | 'djf' | 'mam' | 'jja' | 'son' | 'trend';
   temporalSigMask: Uint8Array | null;
   origFieldMeta: { minVal: number; maxVal: number; scaling: number; colormapName: string; flipColormap: boolean } | null;
   // Display-layer unit conversion, active file paths, crosshair sync, command palette, analysis tools, vectors
@@ -189,6 +191,8 @@ type PlotState ={
   setShowOceanBasemap: (v: boolean) => void;
   setShowLandBasemap: (v: boolean) => void;
   setShowFeedbackModal: (v: boolean) => void;
+  setShowShortcutsModal: (v: boolean) => void;
+  setPendingMultiFiles: (paths: string[] | null) => void;
   setShowUpdateModal: (v: boolean) => void;
   setShowAboutModal: (v: boolean) => void;
   setProfileViewer: (v: { varName: string | null; active: boolean }) => void;
@@ -232,7 +236,7 @@ type PlotState ={
   setProbeInfo: (info: PlotState['probeInfo']) => void;
   setProbePinned: (pinned: boolean) => void;
   setShowOceanPanel: (show: boolean) => void;
-  setOceanPanelTab: (tab: 'basins' | 'temporal' | 'qc' | 'ts') => void;
+  setOceanPanelTab: (tab: 'basins' | 'temporal' | 'qc' | 'ts' | 'box') => void;
   setSelectedBasinId: (id: number) => void;
   setTemporalMode: (mode: PlotState['temporalMode']) => void;
   setTemporalSigMask: (mask: Uint8Array | null) => void;
@@ -309,6 +313,8 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   showOceanBasemap: true,
   showLandBasemap: true,
   showFeedbackModal: false,
+  showShortcutsModal: false,
+  pendingMultiFiles: null,
   showUpdateModal: false,
   showAboutModal: false,
   profileViewer: { varName: null, active: false },
@@ -547,6 +553,8 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   setShowOceanBasemap: (showOceanBasemap) => set({ showOceanBasemap }),
   setShowLandBasemap: (showLandBasemap) => set({ showLandBasemap }),
   setShowFeedbackModal: (showFeedbackModal) => set({ showFeedbackModal }),
+  setShowShortcutsModal: (showShortcutsModal) => set({ showShortcutsModal }),
+  setPendingMultiFiles: (pendingMultiFiles) => set({ pendingMultiFiles }),
   setShowUpdateModal: (showUpdateModal) => set({ showUpdateModal }),
   setShowAboutModal: (showAboutModal) => set({ showAboutModal }),
   setProfileViewer: (profileViewer) => set({ profileViewer }),

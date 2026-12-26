@@ -27,8 +27,8 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
+  --primary: #0284c7;
+  --primary-foreground: #f8fafc;
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
@@ -81,9 +81,9 @@
   --text-link: hsla(0, 0%, 15%, 1);
   --text-link-hover: hsla(0, 0%, 13%, 1);
   --app-background: linear-gradient(to bottom right, #f3f3f3, #e7e7e7);
-  --glass-bg: rgba(255, 255, 255, 0.76);
-  --glass-border: rgba(0, 0, 0, 0.08);
-  --glass-shadow: rgba(0, 0, 0, 0.09);
+  --glass-bg: rgba(255, 255, 255, 0.80);
+  --glass-border: rgba(15, 23, 42, 0.09);
+  --glass-shadow: rgba(15, 23, 42, 0.08);
   --play-background: rgba(200, 200, 200, 0.8);
   --notice-shadow: rgb(230, 230, 230);
   --warning-area: rgba(255, 205, 67, 0.616);
@@ -119,8 +119,8 @@
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
+  --primary: #38bdf8;
+  --primary-foreground: #082f49;
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
@@ -145,9 +145,9 @@
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
   --app-background: linear-gradient(to bottom right, #2a2a2a, #1c1c1c);
-  --glass-bg: rgba(22, 23, 27, 0.72);
+  --glass-bg: rgba(20, 23, 29, 0.76);
   --glass-border: rgba(255, 255, 255, 0.10);
-  --glass-shadow: rgba(0, 0, 0, 0.34);
+  --glass-shadow: rgba(0, 0, 0, 0.38);
   --play-background: rgba(200, 200, 200, 0.8);
   --notice-shadow: rgb(70, 70, 70);
   --warning-area: rgba(255, 183, 49, 0.555);
@@ -189,7 +189,9 @@ html, body {
 
 body {
   font-size: 12px;
-  font-family:'Segoe UI', Tahoma, Geneva, Verdana, sans-serif
+  font-family: "Inter", "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
 .canvas {
@@ -232,13 +234,13 @@ body {
 
 .warn-box {
   padding: 8px 12px;
-  border: 1px solid #b91c1c;      /* red-700 */
-  background: #fee2e2;            /* red-100 */
-  color: #7f1d1d;                 /* red-800 */
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.875rem;
-  border-radius: 4px;
-  margin: 6px
+  border: 1px solid rgba(244, 63, 94, 0.32);
+  background: rgba(244, 63, 94, 0.10);
+  color: var(--foreground);
+  font-size: 11.5px;
+  line-height: 1.45;
+  border-radius: 10px;
+  margin: 4px 0;
 }
 
 ul {

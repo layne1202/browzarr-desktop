@@ -4,9 +4,9 @@
   flex-direction: column;
   align-items: center;
   align-content: center;
-  left: 10px;
+  left: 12px;
   right: auto;
-  top: 56px;
+  top: 60px;
   z-index: 10;
   user-select: none;
   background: var(--glass-bg);
@@ -19,7 +19,13 @@
   overflow: visible;
   padding: 5px;
   gap: 4px;
-  box-shadow: 0 8px 24px var(--glass-shadow);
+  box-shadow: 0 8px 28px var(--glass-shadow);
+}
+
+.navbar button,
+.navbar [role="button"] {
+  border-radius: 10px;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .navbar img {

@@ -818,6 +818,10 @@ function buildAppMenu() {
       label: en ? "Help(&H)" : "帮助(&H)",
       submenu: [
         {
+          label: en ? "Keyboard Shortcuts (?)" : "快捷键速查 (?)",
+          click: () => sendAction("tool-shortcuts"),
+        },
+        {
           label: en ? "Send Feedback" : "用户反馈",
           click: () => sendAction("tool-feedback"),
         },
@@ -977,12 +981,115 @@ ipcMain.handle("pelagic:download-update", async (event, payload) => {
   }
 });
 
-ipcMain.handle("pelagic:submit-feedback", async (_event, payload) => {
+ipcMain.handle("pelagic:load-prefs", (event) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return null;
+  const prefsPath = path.join(app.getPath("userData"), "preferences.json");
+  try {
+    if (!fs.existsSync(prefsPath)) return null;
+    const raw = fs.readFileSync(prefsPath, "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch (err) {
+    try {
+      const backup = path.join(app.getPath("userData"), `preferences.corrupt.${Date.now()}.json`);
+      if (fs.existsSync(prefsPath)) fs.renameSync(prefsPath, backup);
+    } catch {}
+    writeLog("WARN", `Corrupt preferences.json backed up: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+});
+
+ipcMain.handle("pelagic:save-prefs", (event, payload) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return { ok: false, error: "unauthorized" };
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { ok: false, error: "invalid payload" };
+  }
+  try {
+    const json = JSON.stringify(payload, null, 2);
+    if (Buffer.byteLength(json, "utf8") > 64 * 1024) {
+      return { ok: false, error: "preferences too large" };
+    }
+    const prefsPath = path.join(app.getPath("userData"), "preferences.json");
+    const tmpPath = `${prefsPath}.tmp`;
+    fs.mkdirSync(path.dirname(prefsPath), { recursive: true });
+    fs.writeFileSync(tmpPath, json, "utf8");
+    fs.renameSync(tmpPath, prefsPath);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle("pelagic:clear-prefs", (event) => {
+  if (!isLocalBackendOrigin(event.senderFrame?.url)) return { ok: false, error: "unauthorized" };
+  try {
+    const prefsPath = path.join(app.getPath("userData"), "preferences.json");
+    if (fs.existsSync(prefsPath)) fs.unlinkSync(prefsPath);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
+
+const PELAGIC_FEEDBACK_URL =
+  process.env.PELAGIC_FEEDBACK_URL ||
+  "https://pelagic-feedback-api.layne12021.workers.dev/api/feedback";
+
+async function postFeedbackRemote(record) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(PELAGIC_FEEDBACK_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(record),
+      signal: controller.signal,
+    });
+    if (!res.ok) return { ok: false, status: res.status };
+    const data = await res.json().catch(() => ({}));
+    return { ok: Boolean(data?.ok !== false), id: data?.id || record.id };
+  } catch {
+    return { ok: false, offline: true };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function flushFeedbackQueue() {
   try {
     const queuePath = path.join(app.getPath("userData"), "feedback_queue.jsonl");
-    fs.mkdirSync(path.dirname(queuePath), { recursive: true });
+    if (!fs.existsSync(queuePath)) return;
+    const lines = fs
+      .readFileSync(queuePath, "utf8")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+    const remaining = [];
+    for (const line of lines) {
+      let rec;
+      try {
+        rec = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const res = await postFeedbackRemote(rec);
+      if (!res.ok) remaining.push(line);
+    }
+    if (remaining.length === 0) {
+      fs.unlinkSync(queuePath);
+    } else {
+      fs.writeFileSync(queuePath, remaining.join("\n") + "\n", "utf8");
+    }
+  } catch {
+    // Non-fatal background retry
+  }
+}
+
+ipcMain.handle("pelagic:submit-feedback", async (_event, payload) => {
+  try {
     const record = {
-      id: crypto.randomBytes(6).toString("hex"),
+      id: crypto.randomUUID(),
       timestamp: new Date().toISOString(),
       username: String(payload?.username || "").trim().slice(0, 80),
       message: String(payload?.message || "").trim().slice(0, 4000),
@@ -992,8 +1099,15 @@ ipcMain.handle("pelagic:submit-feedback", async (_event, payload) => {
       arch: process.arch,
     };
     if (!record.message) return { ok: false, error: "empty" };
+    const remote = await postFeedbackRemote(record);
+    if (remote.ok) {
+      flushFeedbackQueue().catch(() => {});
+      return { ok: true, id: remote.id, mode: "online" };
+    }
+    const queuePath = path.join(app.getPath("userData"), "feedback_queue.jsonl");
+    fs.mkdirSync(path.dirname(queuePath), { recursive: true });
     fs.appendFileSync(queuePath, JSON.stringify(record) + "\n", "utf8");
-    return { ok: true, id: record.id, queuePath };
+    return { ok: true, id: record.id, mode: "queued", queuePath };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -1069,6 +1183,7 @@ if (!gotLock) {
     } else {
       createWindow(null);
     }
+    setTimeout(() => { flushFeedbackQueue().catch(() => {}); }, 3500);
   });
 
   app.on("window-all-closed", () => {

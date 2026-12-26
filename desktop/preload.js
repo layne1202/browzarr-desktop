@@ -38,6 +38,9 @@ contextBridge.exposeInMainWorld("browzarrDesktop", {
   openProjectDialog: () => ipcRenderer.invoke("browzarr:open-project-dialog"),
   saveFileDialog: (opts) => ipcRenderer.invoke("browzarr:save-file-dialog", opts),
   submitFeedback: (payload) => ipcRenderer.invoke("pelagic:submit-feedback", payload),
+  loadPrefs: () => ipcRenderer.invoke("pelagic:load-prefs"),
+  savePrefs: (payload) => ipcRenderer.invoke("pelagic:save-prefs", payload),
+  clearPrefs: () => ipcRenderer.invoke("pelagic:clear-prefs"),
   checkUpdates: () => ipcRenderer.invoke("pelagic:check-updates"),
   downloadUpdate: (payload) => ipcRenderer.invoke("pelagic:download-update", payload),
   onUpdateProgress: (callback) => {

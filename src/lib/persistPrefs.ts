@@ -4,13 +4,20 @@ import { useColormapStore } from "@/stores/ColormapStore";
 import { DEFAULT_CENTRAL_LON } from "@/data/geo/projectionPresets";
 import { useGlobalStore } from "@/stores/GlobalStore";
 import { usePlotStore } from "@/stores/PlotStore";
+import { useLanguageStore, type Language } from "@/lib/i18n";
 
 const PREFS_KEY = "browzarr-viz-prefs-v2";
+const SCHEMA_VERSION = 3;
 
-type PersistedPrefs = {
+export type PersistedPrefs = {
+  schemaVersion?: number;
   centralLonVer?: number;
   seamSmoothVer?: number;
   bordersDefaultOnVer?: number;
+  ui?: {
+    theme?: "dark" | "light";
+    language?: Language;
+  };
   plot?: {
     plotType?: string;
     useOrtho?: boolean;
@@ -20,6 +27,8 @@ type PersistedPrefs = {
     showCoastlines?: boolean;
     showLakes?: boolean;
     showRivers?: boolean;
+    showOceanBasemap?: boolean;
+    showLandBasemap?: boolean;
     borderColor?: string;
     borderWidth?: number;
     useBorderTexture?: boolean;
@@ -29,9 +38,9 @@ type PersistedPrefs = {
     maskValue?: number;
     transparency?: number;
     revTransparency?: boolean;
-    vOpacityMode?: 'linear' | 'diverging';
+    vOpacityMode?: "linear" | "diverging";
     volumeNanVisible?: boolean;
-    depthInterpMode?: 'none' | 'linear' | 'pchip';
+    depthInterpMode?: "none" | "linear" | "pchip";
     centralLon?: number;
   };
   colormap?: {
@@ -50,32 +59,61 @@ type PersistedPrefs = {
   };
 };
 
+interface DesktopPrefsBridge {
+  loadPrefs?: () => Promise<PersistedPrefs | null>;
+  savePrefs?: (payload: PersistedPrefs) => Promise<{ ok: boolean; error?: string }>;
+  clearPrefs?: () => Promise<{ ok: boolean; error?: string }>;
+}
+
+function getDesktopBridge(): DesktopPrefsBridge | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as any).browzarrDesktop as DesktopPrefsBridge | undefined;
+}
+
 let initialized = false;
 let suppressSave = false;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let cachedTheme: "dark" | "light" = "dark";
+let loadedThemeListeners = new Set<(theme: "dark" | "light") => void>();
+let lastLoadedTheme: "dark" | "light" | null = null;
 
-function readPrefs(): PersistedPrefs | null {
+function isHexColor(v: unknown): v is string {
+  return typeof v === "string" && /^#[0-9a-f]{3,8}$/i.test(v.trim());
+}
+
+function clampNum(v: unknown, min: number, max: number, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v)
+    ? Math.max(min, Math.min(max, v))
+    : fallback;
+}
+
+function readLocalStoragePrefs(): PersistedPrefs | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(PREFS_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : null;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
 
-function writePrefs() {
-  if (typeof window === "undefined" || suppressSave) return;
+function buildPayload(): PersistedPrefs {
   const p = usePlotStore.getState();
   const c = useColormapStore.getState();
   const g = useGlobalStore.getState();
+  const lang = useLanguageStore.getState().language;
 
-  const payload: PersistedPrefs = {
-    centralLonVer: 4,
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    centralLonVer: 5,
     seamSmoothVer: 2,
     bordersDefaultOnVer: 2,
+    ui: {
+      theme: cachedTheme,
+      language: lang === "en" ? "en" : "zh",
+    },
     plot: {
       plotType: p.plotType,
       useOrtho: p.useOrtho,
@@ -85,6 +123,8 @@ function writePrefs() {
       showCoastlines: p.showCoastlines,
       showLakes: p.showLakes,
       showRivers: p.showRivers,
+      showOceanBasemap: p.showOceanBasemap,
+      showLandBasemap: p.showLandBasemap,
       borderColor: p.borderColor,
       borderWidth: p.borderWidth,
       useBorderTexture: false,
@@ -114,7 +154,15 @@ function writePrefs() {
       clampExtremes: g.clampExtremes,
     },
   };
+}
 
+function writePrefsNow() {
+  if (typeof window === "undefined" || suppressSave) return;
+  const payload = buildPayload();
+  const bridge = getDesktopBridge();
+  if (bridge?.savePrefs) {
+    void bridge.savePrefs(payload).catch(() => {});
+  }
   try {
     window.localStorage.setItem(PREFS_KEY, JSON.stringify(payload));
   } catch {
@@ -127,95 +175,105 @@ function scheduleSave() {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    writePrefs();
-  }, 300);
+    writePrefsNow();
+  }, 250);
 }
 
-/**
- * Restore saved visualization preferences (colormap, NaN color/opacity, borders,
- * plot type, projection, masking, interpolation) and start auto-saving changes.
- * Safe to call multiple times; subscriptions are registered once.
- */
-export function initPersistedPrefs() {
-  if (typeof window === "undefined" || initialized) return;
-  initialized = true;
+/** Register a listener invoked once saved theme is loaded from userData/preferences.json. */
+export function onLoadedThemePref(cb: (theme: "dark" | "light") => void): () => void {
+  loadedThemeListeners.add(cb);
+  if (lastLoadedTheme) cb(lastLoadedTheme);
+  return () => {
+    loadedThemeListeners.delete(cb);
+  };
+}
 
-  const saved = readPrefs();
-  if (saved) {
-    suppressSave = true;
-    try {
-      if (saved.plot && typeof saved.plot === "object") {
-        usePlotStore.setState({
-          // Always open in Sphere globe view with orthographic camera & smooth arrival rotation
-          plotType: "sphere",
-          useOrtho: true,
-          ...(typeof saved.plot.nanColor === "string" ? { nanColor: saved.plot.nanColor } : {}),
-          ...(typeof saved.plot.nanTransparency === "number" ? { nanTransparency: saved.plot.nanTransparency } : {}),
-          ...(typeof saved.plot.showBorders === "boolean"
-            ? {
-                // One-time migration: default country borders OFF (coastlines ON) for clean visual hierarchy
-                showBorders: saved.bordersDefaultOnVer !== 2 ? false : saved.plot.showBorders,
-              }
-            : { showBorders: false }),
-          ...(typeof saved.plot.showCoastlines === "boolean"
-            ? {
-                showCoastlines: saved.bordersDefaultOnVer !== 2 ? true : saved.plot.showCoastlines,
-              }
-            : { showCoastlines: true }),
-          ...(typeof saved.plot.showLakes === "boolean" ? { showLakes: saved.plot.showLakes } : { showLakes: false }),
-          ...(typeof saved.plot.showRivers === "boolean" ? { showRivers: saved.plot.showRivers } : { showRivers: false }),
-          ...(typeof saved.plot.borderColor === "string" ? { borderColor: saved.plot.borderColor } : {}),
-          ...(typeof saved.plot.borderWidth === "number" ? { borderWidth: saved.plot.borderWidth } : {}),
-          useBorderTexture: false,
-          ...(typeof saved.plot.interpPixels === "boolean" ? { interpPixels: saved.plot.interpPixels } : {}),
-          ...(typeof saved.plot.smoothSeam180 === "boolean"
-            ? {
-                // One-time migration: enable 180° seam smoothing by default for existing profiles
-                smoothSeam180: saved.seamSmoothVer !== 2 ? true : saved.plot.smoothSeam180,
-              }
-            : { smoothSeam180: true }),
-          ...(typeof saved.plot.smoothSeamWidthDeg === "number" && Number.isFinite(saved.plot.smoothSeamWidthDeg)
-            ? { smoothSeamWidthDeg: Math.max(0.5, Math.min(6.0, saved.plot.smoothSeamWidthDeg)) }
-            : {}),
-          ...(typeof saved.plot.maskValue === "number" ? { maskValue: saved.plot.maskValue } : {}),
-          ...(typeof saved.plot.transparency === "number" ? { transparency: saved.plot.transparency } : {}),
-          ...(typeof saved.plot.revTransparency === "boolean" ? { revTransparency: saved.plot.revTransparency } : {}),
-          ...(saved.plot.vOpacityMode === "linear" || saved.plot.vOpacityMode === "diverging" ? { vOpacityMode: saved.plot.vOpacityMode } : {}),
-          ...(typeof saved.plot.volumeNanVisible === "boolean" ? { volumeNanVisible: saved.plot.volumeNanVisible } : {}),
-          ...(saved.plot.depthInterpMode === "none" || saved.plot.depthInterpMode === "linear" || saved.plot.depthInterpMode === "pchip"
-            ? { depthInterpMode: saved.plot.depthInterpMode }
-            : {}),
-          // Default global sphere view centers on 130°E
-          centralLon: DEFAULT_CENTRAL_LON,
-        });
+/** Record user theme changes so they persist across random backend ports & app upgrades. */
+export function recordThemePref(theme: string | undefined) {
+  const norm: "dark" | "light" = theme === "light" ? "light" : "dark";
+  if (cachedTheme === norm) return;
+  cachedTheme = norm;
+  if (initialized) scheduleSave();
+}
+
+function applySavedPrefs(saved: PersistedPrefs) {
+  suppressSave = true;
+  try {
+    const schemaVer = typeof saved.schemaVersion === "number" ? saved.schemaVersion : 1;
+
+    if (saved.ui && typeof saved.ui === "object") {
+      if (saved.ui.theme === "light" || saved.ui.theme === "dark") {
+        cachedTheme = saved.ui.theme;
+        lastLoadedTheme = saved.ui.theme;
+        loadedThemeListeners.forEach((cb) => cb(saved.ui!.theme!));
       }
-      if (saved.colormap && typeof saved.colormap === "object") {
-        useColormapStore.setState({
-          ...(typeof saved.colormap.colormapName === "string" && saved.colormap.colormapName !== "Default"
-            ? { colormapName: saved.colormap.colormapName }
-            : {}),
-          ...(typeof saved.colormap.flipColormap === "boolean" ? { flipColormap: saved.colormap.flipColormap } : {}),
-          ...(typeof saved.colormap.discreteLevels === "number" ? { discreteLevels: saved.colormap.discreteLevels } : {}),
-          ...(typeof saved.colormap.extendArrows === "boolean" ? { extendArrows: saved.colormap.extendArrows } : {}),
-          ...(typeof saved.colormap.bottomLeft === "string" ? { bottomLeft: saved.colormap.bottomLeft } : {}),
-          ...(typeof saved.colormap.topLeft === "string" ? { topLeft: saved.colormap.topLeft } : {}),
-          ...(typeof saved.colormap.bottomRight === "string" ? { bottomRight: saved.colormap.bottomRight } : {}),
-          ...(typeof saved.colormap.resolution === "number" ? { resolution: saved.colormap.resolution } : {}),
-          ...(typeof saved.colormap.mixMode === "number" ? { mixMode: saved.colormap.mixMode } : {}),
-        });
-        useColormapStore.getState().initializeColormap();
+      if (saved.ui.language === "zh" || saved.ui.language === "en") {
+        useLanguageStore.getState().setLanguage(saved.ui.language);
       }
-      if (saved.global && typeof saved.global === "object") {
-        useGlobalStore.setState({
-          ...(typeof saved.global.clampExtremes === "boolean" ? { clampExtremes: saved.global.clampExtremes } : {}),
-        });
-      }
-    } finally {
-      suppressSave = false;
     }
-  }
 
-  // Subscribe to store updates (debounced write, filtered strictly to persisted fields)
+    if (saved.plot && typeof saved.plot === "object") {
+      const sp = saved.plot;
+      usePlotStore.setState({
+        // Always open on the clean orthographic globe centered at 130°E
+        plotType: "sphere",
+        useOrtho: true,
+        centralLon: DEFAULT_CENTRAL_LON,
+        ...(isHexColor(sp.nanColor) ? { nanColor: sp.nanColor } : {}),
+        ...(typeof sp.nanTransparency === "number" ? { nanTransparency: clampNum(sp.nanTransparency, 0, 1, 0) } : {}),
+        showBorders: saved.bordersDefaultOnVer !== 2 ? false : Boolean(sp.showBorders),
+        showCoastlines: saved.bordersDefaultOnVer !== 2 ? true : (typeof sp.showCoastlines === "boolean" ? sp.showCoastlines : true),
+        showLakes: typeof sp.showLakes === "boolean" ? sp.showLakes : false,
+        showRivers: typeof sp.showRivers === "boolean" ? sp.showRivers : false,
+        // Schema v3 adds Plan A Sphere basemaps (default ON for upgrading users)
+        showOceanBasemap: schemaVer < 3 ? true : (typeof sp.showOceanBasemap === "boolean" ? sp.showOceanBasemap : true),
+        showLandBasemap: schemaVer < 3 ? true : (typeof sp.showLandBasemap === "boolean" ? sp.showLandBasemap : true),
+        ...(isHexColor(sp.borderColor) ? { borderColor: sp.borderColor } : {}),
+        ...(typeof sp.borderWidth === "number" ? { borderWidth: clampNum(sp.borderWidth, 0.005, 0.5, 0.05) } : {}),
+        useBorderTexture: false,
+        ...(typeof sp.interpPixels === "boolean" ? { interpPixels: sp.interpPixels } : {}),
+        smoothSeam180: saved.seamSmoothVer !== 2 ? true : (typeof sp.smoothSeam180 === "boolean" ? sp.smoothSeam180 : true),
+        smoothSeamWidthDeg: clampNum(sp.smoothSeamWidthDeg, 0.5, 6.0, 2.0),
+        ...(typeof sp.maskValue === "number" ? { maskValue: sp.maskValue } : {}),
+        ...(typeof sp.transparency === "number" ? { transparency: clampNum(sp.transparency, 0, 1, 0) } : {}),
+        ...(typeof sp.revTransparency === "boolean" ? { revTransparency: sp.revTransparency } : {}),
+        ...(sp.vOpacityMode === "linear" || sp.vOpacityMode === "diverging" ? { vOpacityMode: sp.vOpacityMode } : {}),
+        ...(typeof sp.volumeNanVisible === "boolean" ? { volumeNanVisible: sp.volumeNanVisible } : {}),
+        ...(sp.depthInterpMode === "none" || sp.depthInterpMode === "linear" || sp.depthInterpMode === "pchip"
+          ? { depthInterpMode: sp.depthInterpMode }
+          : {}),
+      });
+    }
+
+    if (saved.colormap && typeof saved.colormap === "object") {
+      const sc = saved.colormap;
+      useColormapStore.setState({
+        ...(typeof sc.colormapName === "string" && sc.colormapName !== "Default"
+          ? { colormapName: sc.colormapName }
+          : {}),
+        ...(typeof sc.flipColormap === "boolean" ? { flipColormap: sc.flipColormap } : {}),
+        ...(typeof sc.discreteLevels === "number" ? { discreteLevels: clampNum(sc.discreteLevels, 0, 64, 0) } : {}),
+        ...(typeof sc.extendArrows === "boolean" ? { extendArrows: sc.extendArrows } : {}),
+        ...(isHexColor(sc.bottomLeft) ? { bottomLeft: sc.bottomLeft } : {}),
+        ...(isHexColor(sc.topLeft) ? { topLeft: sc.topLeft } : {}),
+        ...(isHexColor(sc.bottomRight) ? { bottomRight: sc.bottomRight } : {}),
+        ...(typeof sc.resolution === "number" ? { resolution: clampNum(sc.resolution, 2, 16, 4) } : {}),
+        ...(typeof sc.mixMode === "number" ? { mixMode: sc.mixMode } : {}),
+      });
+      useColormapStore.getState().initializeColormap();
+    }
+
+    if (saved.global && typeof saved.global === "object") {
+      useGlobalStore.setState({
+        ...(typeof saved.global.clampExtremes === "boolean" ? { clampExtremes: saved.global.clampExtremes } : {}),
+      });
+    }
+  } finally {
+    suppressSave = false;
+  }
+}
+
+function attachSubscriptions() {
   usePlotStore.subscribe((state, prev) => {
     if (
       state.plotType !== prev.plotType ||
@@ -226,6 +284,8 @@ export function initPersistedPrefs() {
       state.showCoastlines !== prev.showCoastlines ||
       state.showLakes !== prev.showLakes ||
       state.showRivers !== prev.showRivers ||
+      state.showOceanBasemap !== prev.showOceanBasemap ||
+      state.showLandBasemap !== prev.showLandBasemap ||
       state.borderColor !== prev.borderColor ||
       state.borderWidth !== prev.borderWidth ||
       state.interpPixels !== prev.interpPixels ||
@@ -260,10 +320,53 @@ export function initPersistedPrefs() {
   useGlobalStore.subscribe((state, prev) => {
     if (state.clampExtremes !== prev.clampExtremes) scheduleSave();
   });
+  useLanguageStore.subscribe((state, prev) => {
+    if (state.language !== prev.language) scheduleSave();
+  });
+}
+
+/**
+ * Restore saved user preferences (visualization settings, basemaps, theme, language)
+ * from Electron `userData/preferences.json` (immune to ephemeral ports & upgrades),
+ * falling back to `localStorage` on web builds, and begin auto-saving changes.
+ */
+export function initPersistedPrefs() {
+  if (typeof window === "undefined" || initialized) return;
+  initialized = true;
+
+  const bridge = getDesktopBridge();
+  if (bridge?.loadPrefs) {
+    // Electron desktop: load persistent JSON from userData first, migrate legacy localStorage once if absent
+    suppressSave = true;
+    void bridge
+      .loadPrefs()
+      .then((diskPrefs) => {
+        const saved = diskPrefs ?? readLocalStoragePrefs();
+        if (saved) applySavedPrefs(saved);
+        suppressSave = false;
+        // Migrate legacy localStorage profile to userData/preferences.json immediately
+        if (!diskPrefs && saved) writePrefsNow();
+        attachSubscriptions();
+      })
+      .catch(() => {
+        const saved = readLocalStoragePrefs();
+        if (saved) applySavedPrefs(saved);
+        suppressSave = false;
+        attachSubscriptions();
+      });
+  } else {
+    const saved = readLocalStoragePrefs();
+    if (saved) applySavedPrefs(saved);
+    attachSubscriptions();
+  }
 }
 
 export function clearPersistedPrefs() {
   if (typeof window === "undefined") return;
+  const bridge = getDesktopBridge();
+  if (bridge?.clearPrefs) {
+    void bridge.clearPrefs().catch(() => {});
+  }
   try {
     window.localStorage.removeItem(PREFS_KEY);
   } catch {

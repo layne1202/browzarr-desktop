@@ -11,6 +11,7 @@ import { getBasinLabel } from "@/lib/oceanBasins";
 import { applyUnitConversion, formatConvertedUnit } from "@/lib/unitConversion";
 import { detectVolumeAxisLayout } from "@/lib/axisOrientation";
 import { useAxisIndices } from "@/hooks";
+import { showToast } from "@/lib/toast";
 
 function fmtDeg(val: number, pos: string, neg: string): string {
   const dir = val >= 0 ? pos : neg;
@@ -87,13 +88,14 @@ export const PointProbe = () => {
       : `${Math.round(probeInfo.lon)}, ${Math.round(probeInfo.lat)}, ${valValid ? convVal.toPrecision(6) : "NaN"}${convUnit ? ` ${convUnit}` : ""}`;
     navigator.clipboard?.writeText(text).catch(() => {});
     setCopied(true);
+    showToast(zh ? "已复制坐标与数值" : "Copied coordinates & value", "success");
     setTimeout(() => setCopied(false), 1200);
   };
 
   return (
     <div
-      className={`fixed bottom-[58px] left-[124px] z-[64] flex items-center gap-2.5 rounded-full border border-border/65 bg-popover/88 backdrop-blur-2xl px-3.5 py-1.5 text-[11px] text-popover-foreground shadow-xl select-none transition-all duration-200 whitespace-nowrap overflow-hidden ${
-        layerBarVisible ? "max-w-[calc(100vw-160px)] xl:max-w-[calc(50vw-300px)]" : "max-w-[calc(100vw-160px)]"
+      className={`fixed bottom-[68px] left-3 lg:bottom-[58px] lg:left-[124px] z-[64] flex items-center gap-2 rounded-full border border-border/65 bg-popover/85 backdrop-blur-2xl px-3 py-1 text-[11px] text-popover-foreground shadow-xl select-none transition-all duration-200 whitespace-nowrap overflow-hidden ${
+        layerBarVisible ? "max-w-[calc(100vw-24px)] xl:max-w-[calc(50vw-320px)]" : "max-w-[calc(100vw-24px)]"
       }`}
       onClick={(e) => e.stopPropagation()}
     >

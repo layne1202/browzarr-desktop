@@ -18,6 +18,7 @@ import { Orthographic, Perspective } from "@/components/widgets/Icons";
 import { BsLayersHalf } from "react-icons/bs";
 import { useT } from "@/lib/i18n";
 import { performFullReset, prepareCleanToolMode } from "@/lib/resetState";
+import { showToast } from "@/lib/toast";
 
 /**
  * Minimalist left floating toolbar — keeps only the 6 core plot controls on screen.
@@ -95,7 +96,10 @@ const Navbar = React.memo(function Navbar() {
 							tabIndex={0}
 							aria-label={t.resetCamera}
 							title={`${t.resetCamera} (R)`}
-							onClick={() => performFullReset()}
+							onClick={() => {
+								performFullReset();
+								showToast(t.plot === "绘图" ? "已重置视图与状态" : "View & state reset", "info");
+							}}
 						>
 							<RotateCcw className="size-5" />
 						</Button>

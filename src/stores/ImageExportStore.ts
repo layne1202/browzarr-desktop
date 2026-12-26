@@ -13,6 +13,9 @@ type ImageExportState = {
   doubleSize: boolean;
   exportScale: 1 | 2 | 3;
   exportSvgReq: number;
+  exportPdfReq: number;
+  exportMultiPanelReq: number;
+  multiPanelLayout: "1x3" | "2x2";
   includeWatermark: boolean;
   includeSubtitle: boolean;
   subtitle: string | undefined;
@@ -23,6 +26,7 @@ type ImageExportState = {
   customRes: [number, number];
   hideAxisControls: boolean;
   hideAxis: boolean;
+  exportAxisColor: string | null;
   mainTitle: string | undefined;
   cbarLabels: string[];
   cbarUnits: string[];
@@ -56,6 +60,8 @@ type ImageExportState = {
   setDoubleSize: (doubleSize: boolean) => void;
   setExportScale: (scale: 1 | 2 | 3) => void;
   triggerExportSvg: () => void;
+  triggerExportPdf: () => void;
+  triggerExportMultiPanel: (layout: "1x3" | "2x2") => void;
   setIncludeWatermark: (v: boolean) => void;
   setIncludeSubtitle: (v: boolean) => void;
   setSubtitle: (v: string | undefined) => void;
@@ -103,6 +109,9 @@ export const useImageExportStore = create<ImageExportState>((set, get) => ({
   doubleSize: true,
   exportScale: 2,
   exportSvgReq: 0,
+  exportPdfReq: 0,
+  exportMultiPanelReq: 0,
+  multiPanelLayout: "2x2",
   includeWatermark: false,
   includeSubtitle: true,
   subtitle: undefined,
@@ -114,6 +123,7 @@ export const useImageExportStore = create<ImageExportState>((set, get) => ({
   includeAxis: true,
   hideAxisControls: false,
   hideAxis: false,
+  exportAxisColor: null,
   mainTitle: undefined,
   cbarLabels: [],
   cbarUnits: [],
@@ -149,6 +159,9 @@ export const useImageExportStore = create<ImageExportState>((set, get) => ({
   setDoubleSize: (doubleSize) => set({ doubleSize, exportScale: doubleSize ? 2 : 1 }),
   setExportScale: (exportScale) => set({ exportScale, doubleSize: exportScale >= 2 }),
   triggerExportSvg: () => set((s) => ({ exportSvgReq: s.exportSvgReq + 1 })),
+  triggerExportPdf: () => set((s) => ({ exportPdfReq: s.exportPdfReq + 1 })),
+  triggerExportMultiPanel: (layout) =>
+    set((s) => ({ multiPanelLayout: layout, exportMultiPanelReq: s.exportMultiPanelReq + 1 })),
   setIncludeWatermark: (includeWatermark) => set({ includeWatermark }),
   setIncludeSubtitle: (includeSubtitle) => set({ includeSubtitle }),
   setSubtitle: (subtitle) => set({ subtitle }),

@@ -12,7 +12,11 @@ import { useZarrStore } from "@/stores/ZarrStore";
 import { useAxisIndices } from "@/hooks";
 import { useLanguageStore } from "@/lib/i18n";
 import { detectVolumeAxisLayout } from "@/lib/axisOrientation";
-import { decodeCFTime } from "@/lib/oceanAnalytics";
+import { computeTemporalField, decodeCFTime } from "@/lib/oceanAnalytics";
+import { useAnalysisStore } from "@/stores/AnalysisStore";
+import { useColormapStore } from "@/stores/ColormapStore";
+import { ArrayToTexture, createDataTexture } from "@/gpu/textures";
+import { GetCurrentArray } from "@/lib/helpers";
 import { coarsenFlatArray, parseLoc } from "@/lib/helpers";
 import { prefetchMultiFileSlice } from "@/data/zarr/GetArray";
 
@@ -66,7 +70,7 @@ export const LayerBar: React.FC = () => {
       }))
     );
 
-  const { plotType, animProg, zSlice, coarsen, kernel, animate, activeFilePaths, multiFileInfo, sparseInfo, sparseViewMode, setAnimProg, setAnimate } =
+  const { plotType, animProg, zSlice, coarsen, kernel, animate, activeFilePaths, multiFileInfo, sparseInfo, sparseViewMode, temporalMode, setAnimProg, setAnimate } =
     usePlotStore(
       useShallow((s) => ({
         plotType: s.plotType,
@@ -79,6 +83,7 @@ export const LayerBar: React.FC = () => {
         multiFileInfo: s.multiFileInfo,
         sparseInfo: s.sparseInfo,
         sparseViewMode: s.sparseViewMode,
+        temporalMode: s.temporalMode,
         setAnimProg: s.setAnimProg,
         setAnimate: s.setAnimate,
       }))
@@ -517,6 +522,89 @@ export const LayerBar: React.FC = () => {
           </React.Fragment>
         );
       })}
+
+      {/* One-click Raw / Anomaly / Detrended residual toggle for 3D time data */}
+      {isZTime && zValues.length >= 6 && (
+        <>
+          <span className="h-4 w-px bg-border/70 shrink-0" />
+          <div className="flex items-center gap-0.5 rounded-full bg-muted/60 p-0.5 shrink-0" title={zh ? "一键切换原始值 / 月距平 / 去趋势残差（自动使用对称发散色标）" : "Quick toggle Raw / Anomaly / Detrended"}>
+            {([
+              ["raw", zh ? "原始" : "Raw"],
+              ["anomaly", zh ? "距平" : "Anom"],
+              ["detrended", zh ? "去趋势" : "Detr"],
+            ] as const).map(([mKey, mLbl]) => {
+              const active = temporalMode === mKey;
+              return (
+                <button
+                  key={mKey}
+                  type="button"
+                  onClick={() => {
+                    const p = usePlotStore.getState();
+                    const g = useGlobalStore.getState();
+                    const cm = useColormapStore.getState();
+                    if (mKey === "raw") {
+                      p.setTemporalMode("raw");
+                      p.setTemporalSigMask(null);
+                      if (p.origFieldMeta) {
+                        useGlobalStore.setState({
+                          valueScales: [{ minVal: p.origFieldMeta.minVal, maxVal: p.origFieldMeta.maxVal }],
+                          scalingFactors: [p.origFieldMeta.scaling],
+                        });
+                        cm.setFlipColormap(p.origFieldMeta.flipColormap);
+                        cm.setColormapName(p.origFieldMeta.colormapName);
+                        p.setOrigFieldMeta(null);
+                      }
+                      useAnalysisStore.setState({
+                        analysisMode: false,
+                        analysisArray: new Uint8Array(1),
+                        analysisInfo: { operation: undefined, kernelOp: undefined } as any,
+                      });
+                      p.setCScale(1);
+                      p.setCOffset(0);
+                      createDataTexture();
+                      invalidate();
+                      return;
+                    }
+                    let raw: ArrayLike<number> | null = null;
+                    try { raw = GetCurrentArray(); } catch { raw = null; }
+                    if (!raw || g.dataShape.length !== 3) return;
+                    if (!p.origFieldMeta) {
+                      p.setOrigFieldMeta({
+                        minVal: g.valueScales[0]?.minVal ?? 0,
+                        maxVal: g.valueScales[0]?.maxVal ?? 1,
+                        scaling: g.scalingFactors[0] ?? 0,
+                        colormapName: cm.colormapName,
+                        flipColormap: cm.flipColormap,
+                      });
+                    }
+                    const res = computeTemporalField(raw, g.dataShape, g.dimArrays[zIdx] ?? [], g.dimUnits[zIdx], mKey);
+                    if (!res) return;
+                    const sym = Math.max(Math.abs(res.minVal), Math.abs(res.maxVal)) || 1;
+                    p.setTemporalMode(mKey);
+                    useAnalysisStore.setState({
+                      analysisMode: true,
+                      analysisArray: res.data,
+                      analysisInfo: { operation: zh ? res.labelZh : res.labelEn, kernelOp: undefined } as any,
+                    });
+                    useGlobalStore.setState({ valueScales: [{ minVal: -sym, maxVal: sym }] });
+                    cm.setColormapName("balance");
+                    p.setCScale(1);
+                    p.setCOffset(0);
+                    const tex = ArrayToTexture({ data: res.data, shape: res.shape }, { minVal: -sym, maxVal: sym }, g.useF16Textures);
+                    if (tex) g.setMainTextures(tex);
+                    invalidate();
+                  }}
+                  className={`h-5 px-2 rounded-full text-[10px] font-medium cursor-pointer transition-all ${
+                    active ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {mLbl}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       {/* Unified playback speed settings popover (replaces redundant right-rail PlayButton) */}
       <span className="h-4 w-px bg-border/70 shrink-0" />

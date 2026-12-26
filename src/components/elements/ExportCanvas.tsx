@@ -36,6 +36,8 @@ import {
   type ProjectedCartography,
   type Rect,
 } from "@/lib/figureExport";
+import { composeMultiPanelCanvas, downloadCanvasAsPdf, type MultiPanelFrame } from "@/lib/pdfExport";
+import { showToast } from "@/lib/toast";
 
 const MONTH_ZH = ["1 月", "2 月", "3 月", "4 月", "5 月", "6 月", "7 月", "8 月", "9 月", "10 月", "11 月", "12 月"];
 const MONTH_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -768,9 +770,16 @@ const ExportCanvas = ({ show }: { show: boolean }) => {
     // ---- UNIFIED STUDIO PUBLICATION PNG EXPORT ---- //
     (async () => {
       const prevHideAxis = useImageExportStore.getState().hideAxis;
+      const keep3DAxis = !isFlatExport && plotKind !== "sphere" && useImageExportStore.getState().includeAxis;
+      const exportInk = getExportPalette(useImageExportStore.getState().backdrop).axisColor;
       try {
-        // Hide WebGL screen axes for ALL static exports so vector Canvas2D/SVG draws crisp typography with zero doubling
-        useImageExportStore.setState({ hideAxis: true, hideAxisControls: true });
+        // Hide WebGL axes only for Flat (vector Canvas2D draws them) or Sphere;
+        // KEEP crisp 3D AxisLines visible on Volume & Point-Cloud exports!
+        useImageExportStore.setState({
+          hideAxis: keep3DAxis ? false : true,
+          hideAxisControls: true,
+          exportAxisColor: keep3DAxis ? exportInk : null,
+        });
         gl.setClearAlpha(0);
         // Re-assert camera matrices & let WebGPU flush a clean frame before capturing!
         SetCamera(false);
@@ -806,6 +815,7 @@ const ExportCanvas = ({ show }: { show: boolean }) => {
               link.href = url;
               link.click();
               setTimeout(() => URL.revokeObjectURL(url), 1000);
+              showToast(useLanguageStore.getState().language === "zh" ? "已导出高清 PNG" : "Exported PNG", "success");
             }
             resolve();
           }, "image/png");
@@ -813,7 +823,7 @@ const ExportCanvas = ({ show }: { show: boolean }) => {
       } catch (err) {
         console.error("PNG export failed:", err);
       } finally {
-        useImageExportStore.setState({ hideAxis: prevHideAxis });
+        useImageExportStore.setState({ hideAxis: prevHideAxis, hideAxisControls: false, exportAxisColor: null });
         Restore();
       }
     })();
@@ -848,8 +858,14 @@ const ExportCanvas = ({ show }: { show: boolean }) => {
           : null;
       const origAspect = camera instanceof THREE.PerspectiveCamera ? camera.aspect : 1;
 
+      const keep3DAxisSvg = !isFlatExport && plotKind !== "sphere" && useImageExportStore.getState().includeAxis;
+      const exportInkSvg = getExportPalette(useImageExportStore.getState().backdrop).axisColor;
       try {
-        useImageExportStore.setState({ hideAxis: true, hideAxisControls: true });
+        useImageExportStore.setState({
+          hideAxis: keep3DAxisSvg ? false : true,
+          hideAxisControls: true,
+          exportAxisColor: keep3DAxisSvg ? exportInkSvg : null,
+        });
         const { docWidth, docHeight } = computeTargetDimensions(
           gl.domElement.width,
           gl.domElement.height,
@@ -941,6 +957,7 @@ const ExportCanvas = ({ show }: { show: boolean }) => {
         a.href = url;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(useLanguageStore.getState().language === "zh" ? "已导出矢量 SVG" : "Exported SVG", "success");
       } catch (err) {
         console.error("SVG export failed:", err);
       } finally {
@@ -961,10 +978,173 @@ const ExportCanvas = ({ show }: { show: boolean }) => {
         camera.updateProjectionMatrix();
         camera.updateMatrixWorld(true);
         invalidate();
-        useImageExportStore.setState({ hideAxis: prevHideAxis, hideAxisControls: false });
+        useImageExportStore.setState({ hideAxis: prevHideAxis, hideAxisControls: false, exportAxisColor: null });
       }
     })();
   }, [exportSvgReq]);
+
+  // ---- HIGH-DPI PDF EXPORT (Item 8) ---- //
+  const exportPdfReq = useImageExportStore((s) => s.exportPdfReq);
+  const prevPdfReqRef = useRef(exportPdfReq);
+  useEffect(() => {
+    if (exportPdfReq === prevPdfReqRef.current) return;
+    prevPdfReqRef.current = exportPdfReq;
+    (async () => {
+      const prevHideAxis = useImageExportStore.getState().hideAxis;
+      const pState = usePlotStore.getState();
+      const gState = useGlobalStore.getState();
+      const isFlatExport = pState.plotType === "flat";
+      const plotKind: ExportPlotKind = (pState.plotType as ExportPlotKind) || "flat";
+      const dpr = gState.DPR;
+      const origSize = gl.getSize(new THREE.Vector2());
+      const origClearColor = new THREE.Color();
+      gl.getClearColor(origClearColor);
+      const origClearAlpha = gl.getClearAlpha();
+      const keep3DAxisPdf = !isFlatExport && plotKind !== "sphere" && useImageExportStore.getState().includeAxis;
+      try {
+        useImageExportStore.setState({
+          hideAxis: keep3DAxisPdf ? false : true,
+          hideAxisControls: true,
+          exportAxisColor: keep3DAxisPdf ? "#1e293b" : null,
+        });
+        const { docWidth, docHeight } = computeTargetDimensions(
+          gl.domElement.width,
+          gl.domElement.height,
+          dpr,
+          plotKind,
+          gState.shape
+        );
+        gl.setClearColor(new THREE.Color("#ffffff"), 1);
+        gl.setSize(docWidth, docHeight, false);
+        camera.updateProjectionMatrix();
+        camera.updateMatrixWorld(true);
+        await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+        gl.render(scene, camera);
+        const { layout, palette, srcRect, carto, stops, filename } = computeStaticFigure(
+          docWidth,
+          docHeight,
+          gl.domElement,
+          gl.domElement.width,
+          gl.domElement.height,
+          camera,
+          isFlatExport
+        );
+        const outCanvas = document.createElement("canvas");
+        outCanvas.width = docWidth;
+        outCanvas.height = docHeight;
+        const ctx = outCanvas.getContext("2d");
+        if (ctx) {
+          drawFigureOnCanvas(ctx, layout, { ...palette, backdrop: "paper", bgColor: "#ffffff" }, gl.domElement, srcRect, carto, stops);
+          downloadCanvasAsPdf(outCanvas, filename("png").replace(/\.png$/i, ".pdf"), layout.title?.text || gState.variable || "Pelagic");
+          showToast(useLanguageStore.getState().language === "zh" ? "已导出高清 PDF" : "Exported PDF", "success");
+        }
+      } catch (err) {
+        console.error("PDF export failed:", err);
+      } finally {
+        gl.setClearColor(origClearColor, origClearAlpha);
+        gl.setSize(origSize.x, origSize.y, false);
+        camera.updateProjectionMatrix();
+        camera.updateMatrixWorld(true);
+        invalidate();
+        useImageExportStore.setState({ hideAxis: prevHideAxis, hideAxisControls: false, exportAxisColor: null });
+      }
+    })();
+  }, [exportPdfReq]);
+
+  // ---- MULTI-PANEL SHEET EXPORT (1×3 / 2×2, Item 8) ---- //
+  const exportMultiPanelReq = useImageExportStore((s) => s.exportMultiPanelReq);
+  const prevMultiPanelReqRef = useRef(exportMultiPanelReq);
+  useEffect(() => {
+    if (exportMultiPanelReq === prevMultiPanelReqRef.current) return;
+    prevMultiPanelReqRef.current = exportMultiPanelReq;
+    const panelLayout = useImageExportStore.getState().multiPanelLayout;
+    const count = panelLayout === "1x3" ? 3 : 4;
+    (async () => {
+      const pState = usePlotStore.getState();
+      const gState = useGlobalStore.getState();
+      const prevProg = pState.animProg;
+      const prevHideAxis = useImageExportStore.getState().hideAxis;
+      const { zIdx } = getAxisIndices();
+      const zArr = gState.dimArrays[zIdx];
+      const zUnit = gState.dimUnits[zIdx] ?? "";
+      const isTime = zUnit.toLowerCase().includes("since");
+      const letters = ["(a)", "(b)", "(c)", "(d)"];
+      const frames: MultiPanelFrame[] = [];
+      const origClearColor = new THREE.Color();
+      gl.getClearColor(origClearColor);
+      const origClearAlpha = gl.getClearAlpha();
+      try {
+        useImageExportStore.setState({ hideAxis: true, hideAxisControls: true });
+        gl.setClearColor(new THREE.Color("#ffffff"), 1);
+        for (let i = 0; i < count; i++) {
+          const frac = i / Math.max(1, count - 1);
+          usePlotStore.setState({ animProg: frac });
+          await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+          gl.render(scene, camera);
+          const snap = document.createElement("canvas");
+          snap.width = Math.min(960, Math.max(480, gl.domElement.width));
+          snap.height = Math.round((snap.width * gl.domElement.height) / Math.max(1, gl.domElement.width));
+          const sctx = snap.getContext("2d");
+          if (sctx) {
+            sctx.fillStyle = "#ffffff";
+            sctx.fillRect(0, 0, snap.width, snap.height);
+            sctx.drawImage(gl.domElement, 0, 0, snap.width, snap.height);
+          }
+          let stepLabel = `Slice ${i + 1}`;
+          if (zArr && zArr.length > 1) {
+            const zi = Math.round(frac * (zArr.length - 1));
+            const zv = zArr[zi];
+            stepLabel = isTime
+              ? (decodeCFTime([zv], zUnit)?.[0]?.label ?? String(zv))
+              : `${gState.dimNames[zIdx] ?? "Z"} ${Number(zv).toFixed(1)}`;
+          }
+          frames.push({ label: `${letters[i]} ${stepLabel}`, canvas: snap });
+        }
+        // Build shared horizontal colorbar canvas
+        const cmState = useColormapStore.getState();
+        const rawStops = extractColormapStops(cmState.colormap?.source?.data?.data as Uint8Array | undefined, 33);
+        const cmStops = cmState.flipColormap ? [...rawStops].reverse() : rawStops;
+        const cb = document.createElement("canvas");
+        cb.width = 720;
+        cb.height = 48;
+        const cbCtx = cb.getContext("2d");
+        if (cbCtx) {
+          const grad = cbCtx.createLinearGradient(20, 0, 700, 0);
+          cmStops.forEach((c, idx) => grad.addColorStop(idx / Math.max(1, cmStops.length - 1), c));
+          cbCtx.fillStyle = grad;
+          cbCtx.fillRect(20, 4, 680, 16);
+          cbCtx.strokeStyle = "#334155";
+          cbCtx.strokeRect(20, 4, 680, 16);
+          const { dispMin, dispMax } = getDisplayedColorRange();
+          cbCtx.fillStyle = "#1e293b";
+          cbCtx.font = '500 13px "Inter", "Segoe UI", sans-serif';
+          cbCtx.textAlign = "left";
+          cbCtx.fillText(Num2String(dispMin), 20, 38);
+          cbCtx.textAlign = "center";
+          cbCtx.fillText(Num2String(0.5 * (dispMin + dispMax)), 360, 38);
+          cbCtx.textAlign = "right";
+          cbCtx.fillText(Num2String(dispMax), 700, 38);
+        }
+        const sheet = composeMultiPanelCanvas(
+          frames,
+          panelLayout,
+          `${beautifyScientificText(gState.variable || "Pelagic")} — ${panelLayout} Comparison`,
+          cb
+        );
+        const a = document.createElement("a");
+        a.download = buildExportFilename(gState.variable, (pState.plotType as ExportPlotKind) || "flat", pState.destCRS, `panel_${panelLayout}`, "png");
+        a.href = sheet.toDataURL("image/png");
+        a.click();
+      } catch (err) {
+        console.error("Multi-panel export failed:", err);
+      } finally {
+        usePlotStore.setState({ animProg: prevProg });
+        gl.setClearColor(origClearColor, origClearAlpha);
+        useImageExportStore.setState({ hideAxis: prevHideAxis, hideAxisControls: false });
+        invalidate();
+      }
+    })();
+  }, [exportMultiPanelReq]);
 
   return null;
 };

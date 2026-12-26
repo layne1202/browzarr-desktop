@@ -204,10 +204,19 @@ function MetaInfo({
     return(
         <div className="flex flex-col gap-2">
         {/* Size info badge */}
-        <div className="flex items-center gap-2 text-xs bg-background border px-2 py-1 rounded-md shadow-sm w-fit">
+        <div className="flex flex-wrap items-center gap-2 text-xs bg-background border px-2 py-1 rounded-md shadow-sm w-fit">
             <span className="text-muted-foreground">{t.raw}:</span> <span className="font-medium">{formatBytes(currentSize)}</span>
             <span className="text-muted-foreground/50">|</span>
             <span className="text-muted-foreground">{t.stored}:</span> <span className="font-medium">{compress ? "<" : ""}{formatBytes(cachedSize)}</span>
+            {currentSize > 16 * 1024 * 1024 && (
+                <>
+                    <span className="text-muted-foreground/50">|</span>
+                    <span className="text-muted-foreground">VRAM≈</span>
+                    <span className={`font-medium tabular-nums ${currentSize > 256 * 1024 * 1024 ? "text-amber-400" : "text-sky-400"}`}>
+                        {formatBytes(currentSize * 1.35)}
+                    </span>
+                </>
+            )}
         </div>
         <ArrayInfo dataShape={meta?.shape} chunkShape={meta?.chunks}/>
         {/* Messages */}
@@ -526,7 +535,7 @@ export const MetaData = ({ meta, metadata, onPlotComplete }: Props) => {
                                 )}
                                 <Button
                                     disabled={(!isProfileTable && smallCache) || (!isProfileTable && Boolean(duplicateWarning)) || Boolean(unplottableMsg)}
-                                    variant={'pink'}
+                                    variant={'default'}
                                     className="w-full cursor-pointer shadow-sm"
                                     onClick={handlePlot}
                                 >

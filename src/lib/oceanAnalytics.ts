@@ -447,6 +447,7 @@ export type TemporalMode =
   | 'raw'
   | 'climatology'
   | 'anomaly'
+  | 'detrended'
   | 'annual'
   | 'djf'
   | 'mam'
@@ -579,6 +580,88 @@ export function computeTemporalField(
       maxVal,
       labelZh: labels[mode][0],
       labelEn: labels[mode][1],
+    };
+  }
+
+  if (mode === 'detrended') {
+    const out = new Float32Array(nz * stride);
+    out.fill(NaN);
+    const x0 = yearFracs.length > 0 && Number.isFinite(yearFracs[0]) ? yearFracs[0] : 0;
+    const uVals = new Float64Array(nz);
+    const uSq = new Float64Array(nz);
+    const uFinite = new Uint8Array(nz);
+    for (let z = 0; z < nz; z++) {
+      const xv = yearFracs[z];
+      if (Number.isFinite(xv)) {
+        const u = xv - x0;
+        uVals[z] = u;
+        uSq[z] = u * u;
+        uFinite[z] = 1;
+      }
+    }
+    const TILE = 4096;
+    const nArr = new Uint32Array(TILE);
+    const y0Arr = new Float64Array(TILE);
+    const suArr = new Float64Array(TILE);
+    const suuArr = new Float64Array(TILE);
+    const swArr = new Float64Array(TILE);
+    const suwArr = new Float64Array(TILE);
+
+    for (let base = 0; base < stride; base += TILE) {
+      const len = Math.min(TILE, stride - base);
+      nArr.fill(0, 0, len);
+      suArr.fill(0, 0, len);
+      suuArr.fill(0, 0, len);
+      swArr.fill(0, 0, len);
+      suwArr.fill(0, 0, len);
+
+      for (let z = 0; z < nz; z++) {
+        if (!uFinite[z]) continue;
+        const u = uVals[z];
+        const uu = uSq[z];
+        const rowOff = z * stride + base;
+        for (let k = 0; k < len; k++) {
+          const v = arr[rowOff + k];
+          if (!Number.isFinite(v)) continue;
+          const prevN = nArr[k];
+          const w = prevN === 0 ? ((y0Arr[k] = v), 0) : v - y0Arr[k];
+          nArr[k] = prevN + 1;
+          suArr[k] += u;
+          suuArr[k] += uu;
+          swArr[k] += w;
+          suwArr[k] += u * w;
+        }
+      }
+
+      for (let z = 0; z < nz; z++) {
+        if (!uFinite[z]) continue;
+        const u = uVals[z];
+        const rowOff = z * stride + base;
+        for (let k = 0; k < len; k++) {
+          const n = nArr[k];
+          if (n < 3) continue;
+          const v = arr[rowOff + k];
+          if (!Number.isFinite(v)) continue;
+          const invN = 1 / n;
+          const su = suArr[k];
+          const sw = swArr[k];
+          const sxx = suuArr[k] - su * su * invN;
+          if (sxx <= 1e-12) continue;
+          const sxy = suwArr[k] - su * sw * invN;
+          const slope = sxy / sxx;
+          const intercept = y0Arr[k] + (sw - slope * su) * invN;
+          out[rowOff + k] = v - (intercept + slope * u);
+        }
+      }
+    }
+    const { minVal, maxVal } = finiteMinMax(out);
+    return {
+      data: out,
+      shape: [nz, ny, nx],
+      minVal,
+      maxVal,
+      labelZh: '去线性趋势残差',
+      labelEn: 'Detrended Residual',
     };
   }
 

@@ -100,17 +100,17 @@ const OrthoSlicePlane = ({
 	const [w, h, position, rotation, frameColor]: [number, number, [number, number, number], [number, number, number], string] = useMemo(() => {
 		const clamped = Math.max(0, Math.min(1, pos));
 		if (axis === 'x') {
-			return [shape.z, shape.y, [(clamped - 0.5) * shape.x, 0, 0], [0, -Math.PI / 2, 0], '#f97316'];
+			return [shape.z, shape.y, [(clamped - 0.5) * shape.x, 0, 0], [0, -Math.PI / 2, 0], '#fb923c'];
 		}
 		if (axis === 'y') {
-			return [shape.x, shape.z, [0, (clamped - 0.5) * shape.y, 0], [Math.PI / 2, 0, 0], '#22c55e'];
+			return [shape.x, shape.z, [0, (clamped - 0.5) * shape.y, 0], [Math.PI / 2, 0, 0], '#34d399'];
 		}
 		return [shape.x, shape.y, [0, 0, (flipDepthZ ? 0.5 - clamped : clamped - 0.5) * shape.z], [0, 0, 0], '#38bdf8'];
 	}, [axis, pos, shape.x, shape.y, shape.z, flipDepthZ]);
 
 	const geo = useMemo(() => new THREE.PlaneGeometry(w, h), [w, h]);
-	const handleGeo = useMemo(() => new THREE.BoxGeometry(Math.max(w * 0.16, 0.18), Math.max(h * 0.035, 0.06), 0.05), [w, h]);
-	const handleMat = useMemo(() => new THREE.MeshBasicMaterial({ color: frameColor, transparent: true, opacity: 0.85, depthWrite: false }), [frameColor]);
+	const handleGeo = useMemo(() => new THREE.BoxGeometry(Math.max(w * 0.14, 0.14), Math.max(h * 0.018, 0.028), 0.024), [w, h]);
+	const handleMat = useMemo(() => new THREE.MeshBasicMaterial({ color: frameColor, transparent: true, opacity: 0.72, depthWrite: false }), [frameColor]);
 
 	useEffect(() => {
 		sliceOffset.value = Math.max(0, Math.min(1, pos));

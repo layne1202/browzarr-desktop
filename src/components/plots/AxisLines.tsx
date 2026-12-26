@@ -7,7 +7,7 @@ import { useZarrStore } from '@/stores/ZarrStore';
 import { useImageExportStore } from '@/stores/ImageExportStore';
 import React, {useState, useMemo, useEffect} from 'react'
 import { useShallow } from 'zustand/shallow'
-import { Text } from '@react-three/drei'
+import { Billboard, Text } from '@react-three/drei'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import { LineMaterial } from 'three-stdlib';
@@ -267,7 +267,7 @@ const CubeAxis = ({flipX, flipY, flipDown}: {flipX: boolean, flipY: boolean, fli
   const {axisDimArrays, axisDimNames, axisDimUnits, dataShape, shape} = useGlobalStore(useShallow(s => s))
   const revY = useGlobalStore(useShallow(s => s.flipY))
   const {xRange, yRange, zRange, plotType, timeScale, animProg, zSlice, ySlice, xSlice, coarsen} = usePlotStore(useShallow(s => s))
-  const {hideAxis, hideAxisControls} = useImageExportStore(useShallow(s => s))
+  const {hideAxis, hideAxisControls, exportAxisColor} = useImageExportStore(useShallow(s => s))
   const {xIdx, yIdx, zIdx} = useAxisIndices()
   const dimSlices = useMemo(()=> {
     let slices = [
@@ -299,11 +299,12 @@ const CubeAxis = ({flipX, flipY, flipDown}: {flipX: boolean, flipY: boolean, fli
   const isDepthVol = plotType === 'volume' && volLayout === 'depth';
   const flipDepthZ = useMemo(() => plotType === 'volume' && shouldFlipDepthZ(volLayout, dimSlices[0]), [plotType, volLayout, dimSlices]);
   const secondaryColor = useCSSVariable('--text-plot') //replace with needed variable
+  const effectiveAxisColor = exportAxisColor || secondaryColor
   const {colorHex, colorString} = useMemo(()=>{
-    if (!secondaryColor){return {}}
-    const col = new THREE.Color(secondaryColor) 
+    if (!effectiveAxisColor){return {}}
+    const col = new THREE.Color(effectiveAxisColor) 
     return {colorHex: col.getHex(), colorString: `#${col.getHexString()}`}
-  },[secondaryColor])
+  },[effectiveAxisColor])
   const lineMat = useMemo(()=>new THREE.Line2NodeMaterial({color: colorHex?? 0, linewidth: AXIS_CONSTANTS.LINE_WIDTH}),[colorHex])
   const tickLength = AXIS_CONSTANTS.TICK_LENGTH_FACTOR*globalScale;
 
@@ -432,14 +433,18 @@ const CubeAxis = ({flipX, flipY, flipDown}: {flipX: boolean, flipY: boolean, fli
         <primitive object={timeLineY} />
         {(tNice.length > 0 ? tNice : tNiceAll).map((tk, idx) => (
           <group key={`tt-${idx}`} position={[hx, -hy + tk.frac * 2 * hy, hz]}>
-            <CanvasText color={colorString} anchorX='left' anchorY='middle' fontSize={0.048} position={[0.07, 0, 0]}>
-              {tk.label}
-            </CanvasText>
+            <Billboard position={[0.08, 0, 0]}>
+              <CanvasText color={colorString} anchorX='left' anchorY='middle' fontSize={0.048}>
+                {tk.label}
+              </CanvasText>
+            </Billboard>
           </group>
         ))}
-        <CanvasText color={colorString} anchorX='center' anchorY='middle' fontSize={0.08} rotation={[0, 0, Math.PI / 2]} position={[hx + 0.34, 0, hz]}>
-          {axisDimNames[zIdx]}
-        </CanvasText>
+        <Billboard position={[hx + 0.34, 0, hz]}>
+          <CanvasText color={colorString} anchorX='center' anchorY='middle' fontSize={0.08} rotation={[0, 0, Math.PI / 2]}>
+            {axisDimNames[zIdx]}
+          </CanvasText>
+        </Billboard>
 
         {/* Y = Latitude (bottom-left front +hz = south -> back -hz = north) */}
         <primitive object={timeLineZ} />
@@ -727,7 +732,7 @@ const FLAT_AXIS_CONSTANTS = {
 const FlatAxis = () =>{
   const {axisDimArrays, axisDimNames, axisDimUnits} = useGlobalStore(useShallow(s => s))
   const {plotType, rotateFlat, destCRS, nativeCRS} = usePlotStore(useShallow(s => s))
-  const {hideAxis, hideAxisControls} = useImageExportStore(useShallow(s => s))
+  const {hideAxis, hideAxisControls, exportAxisColor} = useImageExportStore(useShallow(s => s))
   const {analysisMode, analysisDim:axis} = useAnalysisStore(useShallow(s => s))
 
   const originallyFlat = axisDimArrays.length == 2;

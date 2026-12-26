@@ -25,6 +25,14 @@ function isTypingTarget(target: EventTarget | null): boolean {
 export function useKeyboardShortcuts() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "?") {
+        if (isTypingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+        e.preventDefault();
+        const p = usePlotStore.getState();
+        p.setShowShortcutsModal(!p.showShortcutsModal);
+        return;
+      }
+
       const g = useGlobalStore.getState();
       if (!g.plotOn) return;
 
@@ -69,6 +77,11 @@ export function useKeyboardShortcuts() {
         if (p.showFeedbackModal) {
           e.preventDefault();
           p.setShowFeedbackModal(false);
+          return;
+        }
+        if (p.showShortcutsModal) {
+          e.preventDefault();
+          p.setShowShortcutsModal(false);
           return;
         }
         if (p.profileViewer?.active) {

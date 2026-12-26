@@ -15,6 +15,7 @@ import { getRasterData } from '@/data/zarr/GTGetters';
 import { detectGeographicAxisMapping } from '@/lib/axisOrientation';
 import { analyzeSparseCoverage, consumeSavedSparseSlice } from '@/lib/sparseComposite';
 import { IDENTITY_CONVERSION } from '@/lib/unitConversion';
+import { isAbortError } from '@/lib/loadAbort';
 
 export const useDataFetcher = () => {
     const { variable, bivariate, variable2, setUnits, setIsFlat, setUseF16Textures, setValueScales,
@@ -228,7 +229,11 @@ export const useDataFetcher = () => {
                         setUnits(units);
                         setScalingFactors(scalingFactors);
                     } catch (error) {
-                        if (cancelled) return;
+                        if (cancelled || isAbortError(error)) {
+                            setStatus(null);
+                            useGlobalStore.getState().setProgress(0);
+                            return;
+                        }
                         console.error("Failed to fetch/render variable data:", error);
                         setStatus(`Error: ${error instanceof Error ? error.message : String(error)}`);
                         setTimeout(() => {
