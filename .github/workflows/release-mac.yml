@@ -70,7 +70,7 @@ jobs:
         working-directory: desktop
         run: |
           npm install
-          npx electron-builder --mac dmg --${{ matrix.arch }} --publish never -c.publish=null
+          npx electron-builder --mac dmg --${{ matrix.arch }} --publish never
           ls -lh dist/Pelagic-*-mac-${{ matrix.arch }}.dmg
           hdiutil verify dist/Pelagic-*-mac-${{ matrix.arch }}.dmg
 
