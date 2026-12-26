@@ -94,7 +94,7 @@ export const PointProbe = () => {
 
   return (
     <div
-      className={`fixed bottom-[68px] left-3 lg:bottom-[58px] lg:left-[124px] z-[64] flex items-center gap-2 rounded-full border border-border/65 bg-popover/85 backdrop-blur-2xl px-3 py-1 text-[11px] text-popover-foreground shadow-xl select-none transition-all duration-200 whitespace-nowrap overflow-hidden ${
+      className={`fixed bottom-[68px] left-3 lg:bottom-[58px] lg:left-[136px] z-[64] flex items-center gap-2 rounded-full border border-border/65 bg-popover/85 backdrop-blur-2xl px-3 py-1 text-[11px] text-popover-foreground shadow-xl select-none transition-all duration-200 whitespace-nowrap overflow-hidden ${
         layerBarVisible ? "max-w-[calc(100vw-24px)] xl:max-w-[calc(50vw-320px)]" : "max-w-[calc(100vw-24px)]"
       }`}
       onClick={(e) => e.stopPropagation()}

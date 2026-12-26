@@ -41,7 +41,7 @@ import { getSeriesAxisCapability } from '@/lib/axisOrientation';
 import { findAdjacentValidSlice, setSparseViewModeAsync } from '@/lib/sparseComposite';
 import { markRendererReady, safeInvalidate as invalidate } from '@/lib/safeInvalidate';
 
-import { DEFAULT_NATIVE_CRS, computeSphereFocus, lonLatToSphereDir } from '@/data/geo/projectionPresets';
+import { DEFAULT_CENTRAL_LON, DEFAULT_NATIVE_CRS, PROJECTION_PRESETS, computeSphereFocus, lonLatToSphereDir } from '@/data/geo/projectionPresets';
 
 const SliceDragBadge = () => {
   const lbl = usePlotStore(s => s.sliceDragLabel);
@@ -985,7 +985,28 @@ const Plot = () => {
     prevPlotTypeRef.current = plotType;
     prevShowRef.current = show;
     const thisUnique = ['sphere','point-cloud','volume'].includes(plotType)
-    if ((thisUnique || prevUniqueRep.current != thisUnique)) reproject();
+    if (plotType === 'flat' && show && borderCompatible) {
+      const ps = usePlotStore.getState();
+      const prefId = ps.preferredFlatPreset || 'eqc';
+      if (prefId !== 'native' && !ps.destCRS) {
+        const gs = useGlobalStore.getState();
+        const xArr = gs.dimArrays[getAxisIndices().xIdx];
+        const lonSpan = xArr?.length >= 2 ? Math.abs(Number(xArr[xArr.length - 1]) - Number(xArr[0])) : 0;
+        const isGlobalGeo = ps.is360Deg || lonSpan >= 350;
+        if (isGlobalGeo) {
+          const preset = PROJECTION_PRESETS.find((p) => p.id === prefId) ?? PROJECTION_PRESETS.find((p) => p.id === 'eqc');
+          if (preset) {
+            usePlotStore.setState({
+              nativeCRS: DEFAULT_NATIVE_CRS,
+              destCRS: preset.buildProj(DEFAULT_CENTRAL_LON),
+            });
+            requestAnimationFrame(() => reproject(540));
+          }
+        }
+      }
+    } else if (thisUnique || prevUniqueRep.current != thisUnique) {
+      reproject();
+    }
     prevUniqueRep.current = thisUnique;
     if (show) requestAnimationFrame(() => invalidate());
   },[plotType, show])

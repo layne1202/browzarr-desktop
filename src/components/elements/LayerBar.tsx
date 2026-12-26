@@ -19,6 +19,7 @@ import { ArrayToTexture, createDataTexture } from "@/gpu/textures";
 import { GetCurrentArray } from "@/lib/helpers";
 import { coarsenFlatArray, parseLoc } from "@/lib/helpers";
 import { prefetchMultiFileSlice } from "@/data/zarr/GetArray";
+import { showToast } from "@/lib/toast";
 
 function formatStepLabel(
   value: number | undefined,
@@ -563,6 +564,7 @@ export const LayerBar: React.FC = () => {
                       p.setCOffset(0);
                       createDataTexture();
                       invalidate();
+                      showToast(zh ? "已恢复原始场" : "Restored raw field", "info");
                       return;
                     }
                     let raw: ArrayLike<number> | null = null;
@@ -578,7 +580,10 @@ export const LayerBar: React.FC = () => {
                       });
                     }
                     const res = computeTemporalField(raw, g.dataShape, g.dimArrays[zIdx] ?? [], g.dimUnits[zIdx], mKey);
-                    if (!res) return;
+                    if (!res) {
+                      showToast(zh ? "当前时间序列不足以计算该场" : "Insufficient time steps for this mode", "warn");
+                      return;
+                    }
                     const sym = Math.max(Math.abs(res.minVal), Math.abs(res.maxVal)) || 1;
                     p.setTemporalMode(mKey);
                     useAnalysisStore.setState({
@@ -593,6 +598,7 @@ export const LayerBar: React.FC = () => {
                     const tex = ArrayToTexture({ data: res.data, shape: res.shape }, { minVal: -sym, maxVal: sym }, g.useF16Textures);
                     if (tex) g.setMainTextures(tex);
                     invalidate();
+                    showToast(zh ? `已切换至${res.labelZh}` : `Switched to ${res.labelEn}`, "success");
                   }}
                   className={`h-5 px-2 rounded-full text-[10px] font-medium cursor-pointer transition-all ${
                     active ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"

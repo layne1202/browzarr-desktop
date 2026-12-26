@@ -5,7 +5,7 @@ import { useColormapStore } from "@/stores/ColormapStore";
 import { safeInvalidate } from "@/lib/safeInvalidate";
 import { createDataTexture } from "@/gpu/textures";
 import { reproject, resetProjection } from "@/gpu/textures/ProjectionTexture";
-import { DEFAULT_CENTRAL_LON, DEFAULT_NATIVE_CRS } from "@/data/geo/projectionPresets";
+import { DEFAULT_CENTRAL_LON, DEFAULT_NATIVE_CRS, PROJECTION_PRESETS } from "@/data/geo/projectionPresets";
 import { IDENTITY_CONVERSION } from "@/lib/unitConversion";
 import { getAxisIndices } from "@/hooks/useAxisIndices";
 import { consumeSavedSparseSlice } from "@/lib/sparseComposite";
@@ -155,11 +155,18 @@ export function performFullReset(): void {
       const lonSpan = xArr?.length >= 2 ? Math.abs(Number(xArr[xArr.length - 1]) - Number(xArr[0])) : 0;
       const isGlobalGeo = g.borderCompatible && (plot.is360Deg || lonSpan >= 350);
       if (plot.plotType === "flat" && isGlobalGeo) {
-        usePlotStore.setState({
-          nativeCRS: DEFAULT_NATIVE_CRS,
-          destCRS: `+proj=eqc +lon_0=${DEFAULT_CENTRAL_LON} +datum=WGS84 +units=m +no_defs`,
-        });
-        reproject(540);
+        const prefId = plot.preferredFlatPreset || "eqc";
+        if (prefId === "native") {
+          resetProjection();
+        } else {
+          const preset = PROJECTION_PRESETS.find((pr) => pr.id === prefId) ?? PROJECTION_PRESETS.find((pr) => pr.id === "eqc");
+          const projStr = preset ? preset.buildProj(DEFAULT_CENTRAL_LON) : `+proj=eqc +lon_0=${DEFAULT_CENTRAL_LON} +datum=WGS84 +units=m +no_defs`;
+          usePlotStore.setState({
+            nativeCRS: DEFAULT_NATIVE_CRS,
+            destCRS: projStr,
+          });
+          reproject(540);
+        }
       } else {
         resetProjection();
       }

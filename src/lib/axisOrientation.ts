@@ -175,3 +175,157 @@ export function getSeriesAxisCapability(params: {
     canComputeTrend: canPlotTimeSeries && zLength >= 6,
   };
 }
+
+/**
+ * Resolves true NetCDF `{ depthIdx, timeIdx }` for region statistics / cropping across
+ * 2D, 3D (time,lat,lon), 3D (depth,lat,lon), and 4D (time,depth,lat,lon) variables.
+ */
+export function resolveRegionSliceIndices(params: {
+  dimNames: string[];
+  dimUnits?: (string | null | undefined)[];
+  zIdx: number;
+  dataShape: ArrayLike<number>;
+  animProg: number;
+  axisMapping?: { x?: number; y?: number; z?: number };
+  ndSlices?: Record<number, number | [number, number] | null | undefined> | null;
+  fullShape?: number[];
+}): { depthIdx: number; timeIdx: number } {
+  const { dimNames, dimUnits, zIdx, dataShape, animProg, axisMapping, ndSlices, fullShape } = params;
+  const rank = fullShape?.length || dimNames.length;
+  const zLen = dataShape.length >= 3 ? Number(dataShape[0] ?? 1) : 1;
+  const curZ = zLen > 1 ? Math.max(0, Math.min(zLen - 1, Math.round(animProg * (zLen - 1)))) : 0;
+
+  let depthIdx = 0;
+  let timeIdx = 0;
+
+  if (dataShape.length >= 3 && zIdx >= 0 && zIdx < dimNames.length) {
+    const layout = detectVolumeAxisLayout(dimNames[zIdx], dimUnits?.[zIdx] ?? undefined);
+    if (layout === "depth") depthIdx = curZ;
+    else timeIdx = curZ;
+  }
+
+  // Fill any collapsed 4th+ dimension from ndSlices (e.g. active time step on a 4D (time, depth, lat, lon) cube)
+  if (rank >= 4 && ndSlices) {
+    const mapped = [axisMapping?.x ?? -1, axisMapping?.y ?? -1, axisMapping?.z ?? -1];
+    const active = mapped.map((v) => (Number.isInteger(v) && v >= 0 && v < rank ? v : -1));
+    const free = Array.from({ length: rank }, (_, i) => rank - 1 - i).filter((i) => !active.includes(i));
+    for (let i = 0; i < active.length; i++) {
+      if (active[i] < 0) active[i] = free.shift() ?? -1;
+    }
+    for (let d = 0; d < rank; d++) {
+      if (active.includes(d)) continue;
+      const sl = ndSlices[d];
+      const val = Array.isArray(sl) ? sl[0] : typeof sl === "number" ? sl : 0;
+      const maxLen = fullShape?.[d] ?? Infinity;
+      const safe = Number.isFinite(val) ? Math.max(0, Math.min(Math.max(0, maxLen - 1), Math.floor(Number(val)))) : 0;
+      const layout = detectVolumeAxisLayout(dimNames[d], dimUnits?.[d] ?? undefined);
+      if (layout === "depth" && d !== zIdx) depthIdx = safe;
+      else if (layout === "time" && d !== zIdx) timeIdx = safe;
+    }
+  }
+
+  return { depthIdx, timeIdx };
+}
+
+/**
+ * Builds an exact NetCDF hyperslab request for companion T/S variables when overlaying σ₀ or MLD
+ * onto a vertical cross-section (supports 3D [depth,lat,lon] and 4D [time,depth,lat,lon] shapes).
+ */
+export function buildCompanionSliceRequest(params: {
+  axis: "x" | "y";
+  targetShape: number[] | undefined;
+  activeShape: ArrayLike<number>;
+  sliceIndex: number;
+  dimNames: string[];
+  dimUnits?: (string | null | undefined)[];
+  ndSlices?: Record<number, number | [number, number] | null | undefined> | null;
+  axisMapping?: { x?: number; y?: number; z?: number };
+}): { starts: number[]; counts: number[]; rows: number; cols: number } | null {
+  const { axis, targetShape, activeShape, sliceIndex, dimNames, dimUnits, ndSlices, axisMapping } = params;
+  if (!Array.isArray(targetShape) || targetShape.length < 3 || activeShape.length < 3) return null;
+  const nz = Number(activeShape[0]);
+  const ny = Number(activeShape[1]);
+  const nx = Number(activeShape[2]);
+  if (!Number.isFinite(nz) || !Number.isFinite(ny) || !Number.isFinite(nx) || nz < 2 || ny < 1 || nx < 1) {
+    return null;
+  }
+
+  const rank = targetShape.length;
+  // Resolve [zDim, yDim, xDim] indices in targetShape
+  const mapped = [axisMapping?.z ?? -1, axisMapping?.y ?? -1, axisMapping?.x ?? -1];
+  const active = mapped.map((v) => (Number.isInteger(v) && v >= 0 && v < rank ? v : -1));
+  const free = Array.from({ length: rank }, (_, i) => rank - 1 - i).filter((i) => !active.includes(i));
+  for (let i = 2; i >= 0; i--) {
+    if (active[i] < 0) active[i] = free.shift() ?? -1;
+  }
+  const [dZ, dY, dX] = active;
+  if (dZ < 0 || dY < 0 || dX < 0) return null;
+  if (targetShape[dZ] !== nz || targetShape[dY] !== ny || targetShape[dX] !== nx) {
+    return null;
+  }
+
+  const starts = new Array<number>(rank).fill(0);
+  const counts = new Array<number>(rank).fill(1);
+  // Set collapsed extra dims (e.g. time on 4D [time, depth, lat, lon]) from ndSlices
+  for (let d = 0; d < rank; d++) {
+    if (d === dZ || d === dY || d === dX) continue;
+    const sl = ndSlices?.[d];
+    const idx = Array.isArray(sl) ? sl[0] : typeof sl === "number" ? sl : 0;
+    starts[d] = Number.isFinite(idx) ? Math.max(0, Math.min(targetShape[d] - 1, Math.floor(Number(idx)))) : 0;
+    counts[d] = 1;
+    // Keep non-collapsed check clean
+    void dimNames[d];
+    void dimUnits?.[d];
+  }
+
+  counts[dZ] = nz;
+  counts[dY] = ny;
+  counts[dX] = nx;
+
+  if (axis === "x") {
+    starts[dX] = Math.max(0, Math.min(nx - 1, Math.round(sliceIndex)));
+    counts[dX] = 1;
+  } else {
+    starts[dY] = Math.max(0, Math.min(ny - 1, Math.round(sliceIndex)));
+    counts[dY] = 1;
+  }
+
+  return {
+    starts,
+    counts,
+    rows: nz,
+    cols: axis === "x" ? ny : nx,
+  };
+}
+
+/**
+ * Exact inverse of vertical depth-fraction mapping: converts a floating row index inside `zArr`
+ * to a normalized display fraction in [0, 1] matching index / linear / log depth modes.
+ */
+export function zIndexToDisplayFrac(
+  rowIdx: number,
+  zArr: ArrayLike<number>,
+  mode: "index" | "linear" | "log",
+  zMin: number,
+  zMax: number,
+  zLogMin: number,
+  zLogMax: number
+): number {
+  const n = zArr.length;
+  if (n <= 1) return 0;
+  const clamped = Math.max(0, Math.min(n - 1, rowIdx));
+  if (mode === "index") return clamped / (n - 1);
+  const lo = Math.floor(clamped);
+  const hi = Math.min(n - 1, lo + 1);
+  const t = clamped - lo;
+  const zVal = Number(zArr[lo]) + (Number(zArr[hi]) - Number(zArr[lo])) * t;
+  if (!Number.isFinite(zVal)) return clamped / (n - 1);
+  if (mode === "log") {
+    const floorVal = Math.pow(10, zLogMin);
+    const lv = Math.log10(Math.max(zVal, floorVal));
+    const span = zLogMax - zLogMin;
+    return span > 0 ? Math.max(0, Math.min(1, (lv - zLogMin) / span)) : 0;
+  }
+  const span = zMax - zMin;
+  return span > 0 ? Math.max(0, Math.min(1, (zVal - zMin) / span)) : 0;
+}

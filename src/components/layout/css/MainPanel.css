@@ -11,8 +11,8 @@
   max-height: 500px;
   scroll-behavior: smooth;
   right: 12px;
-  top: 60px;
-  transform: none;
+  top: 50%;
+  transform: translateY(-50%);
   user-select: none;
   /* Unified frosted glass token */
   background: var(--glass-bg);

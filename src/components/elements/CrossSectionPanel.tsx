@@ -25,11 +25,16 @@ import {
   computeContours,
   evalPchip1D,
 } from "@/lib/transect";
-import { detectVolumeAxisLayout } from "@/lib/axisOrientation";
+import {
+  buildCompanionSliceRequest,
+  detectVolumeAxisLayout,
+  zIndexToDisplayFrac,
+} from "@/lib/axisOrientation";
 import { decodeCFTime } from "@/lib/oceanAnalytics";
 import { beautifyScientificText, computeNiceLinearTicks } from "@/lib/figureExport";
 import { applyUnitConversion, formatConvertedUnit } from "@/lib/unitConversion";
 import { normalizeTempToC, sigmaTheta } from "@/lib/seawater";
+import { showToast } from "@/lib/toast";
 
 const DEPTH_NAME_RE = /^(depth|dep|lev|level|z|plev|pres|pressure|altitude|alt|sigma|eta|s_rho)$/i;
 const DEPTH_UNIT_RE = /^(m|meters?|metres?|km|dbar|decibar|hpa|pa|mbar)$/i;
@@ -61,7 +66,8 @@ function mapDepthToFrac(
   zLogMax: number
 ): number {
   if (mode === "log") {
-    const lv = Math.log10(Math.max(zVal, zLogMin));
+    const floorVal = Math.pow(10, zLogMin);
+    const lv = Math.log10(Math.max(zVal, floorVal));
     const span = zLogMax - zLogMin;
     return span > 0 ? Math.max(0, Math.min(1, (lv - zLogMin) / span)) : 0;
   }
@@ -226,6 +232,7 @@ export const CrossSectionPanel = () => {
     dimNames,
     dimUnits,
     variable,
+    variables,
     units,
     isFlat,
     plotOn,
@@ -238,6 +245,7 @@ export const CrossSectionPanel = () => {
       dimNames: s.dimNames,
       dimUnits: s.dimUnits,
       variable: s.variable,
+      variables: s.variables,
       units: s.units,
       isFlat: s.isFlat,
       plotOn: s.plotOn,
@@ -247,6 +255,8 @@ export const CrossSectionPanel = () => {
     }))
   );
   const silentReFetchNonce = useZarrStore((s) => s.silentReFetchNonce);
+  const ndSlices = useZarrStore((s) => s.ndSlices);
+  const axisMapping = useZarrStore((s) => s.axisMapping);
 
   const { colormap, colormapName, flipColormap } = useColormapStore(
     useShallow((s) => ({
@@ -283,15 +293,23 @@ export const CrossSectionPanel = () => {
   }, [variable, units]);
 
   const companionTS = useMemo(() => {
-    const vars = useGlobalStore.getState().variables || [];
+    const vars = variables || [];
     const tName = vars.find((v) => /^(thetao|temp|temperature|t_an|to|t)$/i.test(v)) ?? null;
     const sName = vars.find((v) => /^(so|sal|salinity|s_an|psal|s)$/i.test(v)) ?? null;
     return { tName, sName };
-  }, [variable]);
+  }, [variables]);
 
   // Fetch matching 2D slice of companion T/S on demand for σ₀ isopycnals & MLD line
+  // Supports 3D [depth, lat, lon] and 4D [time, depth, lat, lon], plus flips lat order to match flipY
   useEffect(() => {
-    if ((!showSigma0 && !showMldLine) || !showCrossSection || crossSectionAxis === "z" || crossSectionAxis === "transect") {
+    const zLayout = detectVolumeAxisLayout(dimNames[zIdx], dimUnits[zIdx]);
+    if (
+      (!showSigma0 && !showMldLine) ||
+      !showCrossSection ||
+      crossSectionAxis === "z" ||
+      crossSectionAxis === "transect" ||
+      zLayout !== "depth"
+    ) {
       setSigmaGrid(null);
       setMldCurve(null);
       return;
@@ -307,32 +325,71 @@ export const CrossSectionPanel = () => {
     const ny = dataShape[1] ?? 1;
     const nx = dataShape[2] ?? 1;
     if (nz < 2 || dataShape.length < 3) return;
-    const starts = [0, 0, 0];
-    const counts = [nz, ny, nx];
-    if (crossSectionAxis === "x") {
-      starts[2] = Math.max(0, Math.min(nx - 1, Math.round(sliceXPos * (nx - 1))));
-      counts[2] = 1;
-    } else {
-      starts[1] = Math.max(0, Math.min(ny - 1, Math.round(sliceYPos * (ny - 1))));
-      counts[1] = 1;
-    }
+    const sliceIdx =
+      crossSectionAxis === "x"
+        ? Math.max(0, Math.min(nx - 1, Math.round(sliceXPos * (nx - 1))))
+        : Math.max(0, Math.min(ny - 1, Math.round(sliceYPos * (ny - 1))));
     let cancelled = false;
     (async () => {
       try {
-        const [tArr, sArr, tMeta] = await Promise.all([
-          ncMod.getSlicedVariableArray(tName, starts, counts) as Promise<Float32Array>,
-          ncMod.getSlicedVariableArray(sName, starts, counts) as Promise<Float32Array>,
+        const [tMeta, sMeta] = await Promise.all([
           ncMod.getVariableInfo?.(tName),
+          ncMod.getVariableInfo?.(sName),
         ]);
         if (cancelled) return;
-        const rows = nz;
-        const cols = crossSectionAxis === "x" ? ny : nx;
+        const reqT = buildCompanionSliceRequest({
+          axis: crossSectionAxis,
+          targetShape: tMeta?.shape,
+          activeShape: dataShape,
+          sliceIndex: sliceIdx,
+          dimNames,
+          dimUnits,
+          ndSlices,
+          axisMapping,
+        });
+        const reqS = buildCompanionSliceRequest({
+          axis: crossSectionAxis,
+          targetShape: sMeta?.shape,
+          activeShape: dataShape,
+          sliceIndex: sliceIdx,
+          dimNames,
+          dimUnits,
+          ndSlices,
+          axisMapping,
+        });
+        if (!reqT || !reqS || reqT.rows !== reqS.rows || reqT.cols !== reqS.cols) {
+          setSigmaGrid(null);
+          setMldCurve(null);
+          showToast(
+            useLanguageStore.getState().language === "zh"
+              ? "伴随 T/S 变量维度与当前截面不匹配，无法叠加 σ₀ / MLD"
+              : "Companion T/S grid shape does not match active section",
+            "warn"
+          );
+          return;
+        }
+        const [tArr, sArr] = await Promise.all([
+          ncMod.getSlicedVariableArray(tName, reqT.starts, reqT.counts) as Promise<Float32Array>,
+          ncMod.getSlicedVariableArray(sName, reqS.starts, reqS.counts) as Promise<Float32Array>,
+        ]);
+        if (cancelled) return;
+        const { rows, cols } = reqT;
+        if (!tArr || !sArr || tArr.length < rows * cols || sArr.length < rows * cols) {
+          setSigmaGrid(null);
+          setMldCurve(null);
+          return;
+        }
         const tUnit = String(tMeta?.attributes?.units ?? "");
         const sig = new Float32Array(rows * cols);
-        for (let i = 0; i < rows * cols; i++) {
-          const tc = normalizeTempToC(Number(tArr[i]), tUnit);
-          const sv = Number(sArr[i]);
-          sig[i] = sigmaTheta(sv, tc);
+        for (let r = 0; r < rows; r++) {
+          const dstOff = r * cols;
+          for (let c = 0; c < cols; c++) {
+            const rawC = crossSectionAxis === "x" && flipY ? (cols - 1 - c) : c;
+            const srcIdx = dstOff + rawC;
+            const tc = normalizeTempToC(Number(tArr[srcIdx]), tUnit);
+            const sv = Number(sArr[srcIdx]);
+            sig[dstOff + c] = sigmaTheta(sv, tc);
+          }
         }
         setSigmaGrid({ data: sig, rows, cols });
         const curve: (number | null)[] = new Array(cols).fill(null);
@@ -346,7 +403,7 @@ export const CrossSectionPanel = () => {
           for (let r = refR + 1; r < rows; r++) {
             const curSig = sig[r * cols + c];
             if (Number.isFinite(curSig) && curSig - refSig >= 0.03) {
-              curve[c] = r / Math.max(1, rows - 1);
+              curve[c] = r;
               break;
             }
           }
@@ -356,11 +413,17 @@ export const CrossSectionPanel = () => {
         if (!cancelled) {
           setSigmaGrid(null);
           setMldCurve(null);
+          showToast(
+            useLanguageStore.getState().language === "zh"
+              ? "读取伴随 T/S 切片失败，已隐藏 σ₀ / MLD"
+              : "Failed to load companion T/S slice for σ₀ / MLD",
+            "warn"
+          );
         }
       }
     })();
     return () => { cancelled = true; };
-  }, [showSigma0, showMldLine, showCrossSection, crossSectionAxis, sliceXPos, sliceYPos, companionTS, dataShape, zArray]);
+  }, [showSigma0, showMldLine, showCrossSection, crossSectionAxis, sliceXPos, sliceYPos, companionTS, dataShape, dimNames, dimUnits, zIdx, ndSlices, axisMapping, flipY, silentReFetchNonce]);
   const [contourMode, setContourMode] = useState<"auto" | "step" | "values">("auto");
   const [contourCount, setContourCount] = useState<number>(8);
   const [contourRangeSrc, setContourRangeSrc] = useState<"slice" | "colorbar">("slice");
@@ -828,10 +891,22 @@ export const CrossSectionPanel = () => {
     }
 
     // σ₀ isopycnal reference contours & MLD dashed curve (from companion T & S)
+    // Uses zIndexToDisplayFrac so overlays stay locked to index / linear / log depth axes
     if ((showSigma0 || showMldLine) && sigmaGrid && crossSectionAxis !== "z" && crossSectionAxis !== "transect") {
       const { data: sd, rows: sr, cols: sc } = sigmaGrid;
       const sxS = plotW / Math.max(sc - 1, 1);
-      const syS = plotH / Math.max(sr - 1, 1);
+      const mapRowY = (rIdx: number) => {
+        const f = zIndexToDisplayFrac(
+          rIdx,
+          zMetrics.arr,
+          effectiveDepthMode,
+          zMetrics.zMin,
+          zMetrics.zMax,
+          zMetrics.zLogMin,
+          zMetrics.zLogMax
+        );
+        return shouldInvertVert ? padT + f * plotH : padT + (1 - f) * plotH;
+      };
       ctx.save();
       ctx.beginPath();
       ctx.rect(padL, padT, plotW, plotH);
@@ -845,17 +920,14 @@ export const CrossSectionPanel = () => {
         for (const lvl of sigContours) {
           ctx.beginPath();
           for (const seg of lvl.segments) {
-            const y0 = shouldInvertVert ? padT + seg.y0 * syS : padT + plotH - seg.y0 * syS;
-            const y1 = shouldInvertVert ? padT + seg.y1 * syS : padT + plotH - seg.y1 * syS;
-            ctx.moveTo(padL + seg.x0 * sxS, y0);
-            ctx.lineTo(padL + seg.x1 * sxS, y1);
+            ctx.moveTo(padL + seg.x0 * sxS, mapRowY(seg.y0));
+            ctx.lineTo(padL + seg.x1 * sxS, mapRowY(seg.y1));
           }
           ctx.stroke();
           if (lvl.segments.length >= 2) {
             const mid = lvl.segments[Math.floor(lvl.segments.length / 2)];
             const lx = padL + ((mid.x0 + mid.x1) * 0.5) * sxS;
-            const lyRaw = ((mid.y0 + mid.y1) * 0.5) * syS;
-            const ly = shouldInvertVert ? padT + lyRaw : padT + plotH - lyRaw;
+            const ly = mapRowY((mid.y0 + mid.y1) * 0.5);
             ctx.font = "600 9px system-ui, sans-serif";
             ctx.strokeStyle = "rgba(15, 23, 42, 0.85)";
             ctx.lineWidth = 2.6;
@@ -874,10 +946,10 @@ export const CrossSectionPanel = () => {
         ctx.beginPath();
         let pen = false;
         for (let c = 0; c < sc; c++) {
-          const f = mldCurve[c];
-          if (f === null) { pen = false; continue; }
+          const rVal = mldCurve[c];
+          if (rVal === null) { pen = false; continue; }
           const px = padL + c * sxS;
-          const py = shouldInvertVert ? padT + f * plotH : padT + (1 - f) * plotH;
+          const py = mapRowY(rVal);
           if (!pen) { ctx.moveTo(px, py); pen = true; } else { ctx.lineTo(px, py); }
         }
         ctx.stroke();

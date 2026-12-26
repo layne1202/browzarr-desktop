@@ -66,7 +66,7 @@ export const Reprojection = () => {
         if (!preset) return
         ensureNativeCRS()
         const projStr = preset.buildProj(DEFAULT_CENTRAL_LON)
-        usePlotStore.setState({ destCRS: projStr, centralLon: DEFAULT_CENTRAL_LON })
+        usePlotStore.setState({ destCRS: projStr, centralLon: DEFAULT_CENTRAL_LON, preferredFlatPreset: presetId })
         runReprojectWithFeedback(repRes)
     }
 
@@ -129,7 +129,10 @@ export const Reprojection = () => {
                                 variant="outline"
                                 size="sm"
                                 className="h-7 px-2.5 text-[11px] gap-1 cursor-pointer"
-                                onClick={resetProjection}
+                                onClick={() => {
+                                    usePlotStore.setState({ preferredFlatPreset: 'native' })
+                                    resetProjection()
+                                }}
                                 title={t.resetCRS}
                             >
                                 <RxReset className="size-3.5" />

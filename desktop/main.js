@@ -889,7 +889,9 @@ ipcMain.handle("browzarr:save-file-dialog", async (event, opts) => {
     filters: Array.isArray(opts?.filters) ? opts.filters : [{ name: "All Files", extensions: ["*"] }],
   });
   if (res.canceled || !res.filePath) return null;
-  fs.writeFileSync(res.filePath, content, "utf8");
+  if (!opts?.skipWrite) {
+    fs.writeFileSync(res.filePath, content, "utf8");
+  }
   return res.filePath;
 });
 ipcMain.handle("pelagic:check-updates", async (event) => {

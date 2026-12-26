@@ -158,6 +158,7 @@ type PlotState ={
   camera: THREE.Camera | undefined;
   nativeCRS: string | undefined;
   destCRS: string | undefined;
+  preferredFlatPreset: string;
   centralLon: number;
   overRideCamera: boolean; // Prevent Camera from resetting until initial position is set. 
   preProject: boolean;
@@ -282,6 +283,7 @@ type PlotState ={
   setFillValue: (fillValue: number | undefined) => void;
   setCameraPosition: (cameraPosition: THREE.Vector3) => void;
   setCentralLon: (centralLon: number) => void;
+  setPreferredFlatPreset: (presetId: string) => void;
   setColorScale: (colorScale: string | undefined) => void;
 }
 
@@ -394,6 +396,7 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   camera: undefined,
   nativeCRS: undefined,
   destCRS: undefined,
+  preferredFlatPreset: 'eqc',
   centralLon: DEFAULT_CENTRAL_LON,
   overRideCamera: false,
   preProject : false, // reproject data on dataloader before 'show' is true;
@@ -595,5 +598,6 @@ export const usePlotStore = create<PlotState>((set, get) => ({
   setFillValue: (fillValue) => set({ fillValue }),
   setCameraPosition: (cameraPosition) => set({ cameraPosition }),
   setCentralLon: (centralLon) => set({ centralLon }),
+  setPreferredFlatPreset: (preferredFlatPreset) => set({ preferredFlatPreset }),
   setColorScale: (colorScale) => set({ colorScale })
 }))

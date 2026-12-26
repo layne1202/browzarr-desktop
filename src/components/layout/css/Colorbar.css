@@ -1,69 +1,70 @@
-.colorbar {
-  z-index: 3;
-  position: fixed;
-  left: 50%;
-  top: 12px;
-  transform: translateX(-50%);
-  user-select: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  width: min(490px, calc(100vw - 220px));
-  min-width: 260px;
-  padding: 8px 30px 26px;
-  border-radius: 16px;
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  backdrop-filter: blur(20px) saturate(145%);
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
-  box-shadow: 0 8px 28px var(--glass-shadow);
+.colorbar{
+    z-index: 3;
+    position: absolute;
+    left: 50%;
+    top: 34px;
+    width: 40%;
+    max-width: 450px;
+    transform: translateX(-50%);
+    user-select: none;
 }
 
-.colorbar canvas {
-  border-radius: 4px;
-  width: 100%;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+.colorbar::before{
+    content: "";
+    position: absolute;
+    inset: -30px -28px -22px -28px;
+    border-radius: 16px;
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    backdrop-filter: blur(20px) saturate(145%);
+    -webkit-backdrop-filter: blur(20px) saturate(145%);
+    box-shadow: 0 8px 28px var(--glass-shadow);
+    z-index: -1;
+    pointer-events: none;
 }
 
-.colorbar p {
-  font-weight: 500;
-  border-radius: 4px;
-  padding: 0 4px;
-  display: flex;
-  align-items: center;
+.colorbar canvas{
+    border-radius: 4px;
+    width: 100%;
+    box-shadow: 0px 0px 8px rgba(0, 0, 0, 0.158); 
+}
+
+.colorbar p{
+    font-weight: 500;
+    border-radius: 4px;
+    padding: 0 4px;
+    display: flex;
+    align-items: center;
 }
 
 .colorbar-title {
-  width: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  line-height: 1.25;
-}
+    white-space: nowrap;
+    max-width: 90%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
 .colorbar input::-webkit-outer-spin-button,
 .colorbar input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
+    -webkit-appearance: none;
+    
 }
 
-.colorbar input[type="number"] {
+/* Firefox */
+.colorbar input[type=number] {
   -moz-appearance: textfield;
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  background: color-mix(in srgb, var(--background) 65%, transparent);
-  border: 1px solid var(--glass-border);
-  border-radius: 6px;
-  padding: 0 5px;
-  margin: 0;
+    background: var(--glass-bg);
+    backdrop-filter: blur(10px) saturate(180%);
+    border-radius: 4px;
+    padding: 0 4px;
+    margin: 0;
 }
+  
 
 @media (max-width: 768px) {
-  .colorbar {
-    width: min(76vw, 360px);
-    top: 52px;
-    padding: 7px 12px 8px;
-  }
+    .colorbar {
+        width: 70%;
+        top: 72px;
+    }
 }

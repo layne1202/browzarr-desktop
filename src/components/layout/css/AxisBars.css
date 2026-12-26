@@ -2,8 +2,8 @@
   position: fixed;
   bottom: 58px;
   left: 16px;
-  width: 96px;
-  height: 96px;
+  width: 108px;
+  height: 108px;
   z-index: 14;
   border-radius: 18px;
   background: var(--glass-bg);

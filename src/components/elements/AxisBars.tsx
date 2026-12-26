@@ -28,10 +28,10 @@ interface AxisSpec {
   colorLight: string;
 }
 
-const CX = 48;
-const CY = 48;
-const ARM_LEN = 21;
-const LABEL_R = 31;
+const CX = 56;
+const CY = 56;
+const ARM_LEN = 20;
+const LABEL_GAP = 10;
 
 export const AxisBars: React.FC = () => {
   const zh = useLanguageStore((s) => s.language === "zh");
@@ -202,19 +202,22 @@ export const AxisBars: React.FC = () => {
       invQ.copy(q).invert();
 
       const items: { key: string; depth: number }[] = [];
+      const placedLabels: { key: string; ax: AxisSpec; x: number; y: number; depth: number; vx: number }[] = [];
 
       for (const ax of axes) {
         // Positive arm
         v.set(ax.dir[0], ax.dir[1], ax.dir[2]).applyQuaternion(invQ);
+        const len2 = Math.hypot(v.x, v.y);
         const px = CX + v.x * ARM_LEN;
         const py = CY - v.y * ARM_LEN;
-        const lx = CX + v.x * LABEL_R;
-        const ly = CY - v.y * LABEL_R;
+        const ux = len2 > 1e-4 ? v.x / len2 : 0;
+        const uy = len2 > 1e-4 ? -v.y / len2 : -1;
+        const lx = px + ux * LABEL_GAP;
+        const ly = py + uy * LABEL_GAP;
         const depthFade = 0.52 + 0.48 * Math.max(0, Math.min(1, (v.z + 1) * 0.5));
         const posKey = `${ax.id}+`;
         const lineP = lineRefs.current[posKey];
         const dotP = dotRefs.current[posKey];
-        const textP = textRefs.current[posKey];
         const grpP = groupRefs.current[posKey];
         if (lineP) {
           lineP.setAttribute("x2", px.toFixed(2));
@@ -224,13 +227,10 @@ export const AxisBars: React.FC = () => {
           dotP.setAttribute("cx", px.toFixed(2));
           dotP.setAttribute("cy", py.toFixed(2));
         }
-        if (textP) {
-          textP.setAttribute("x", lx.toFixed(2));
-          textP.setAttribute("y", (ly + 3.4).toFixed(2));
-        }
         if (grpP) {
           grpP.setAttribute("opacity", depthFade.toFixed(3));
         }
+        placedLabels.push({ key: posKey, ax, x: lx, y: ly, depth: v.z, vx: ux });
         items.push({ key: posKey, depth: v.z });
 
         // Negative subtle stub arm
@@ -253,6 +253,31 @@ export const AxisBars: React.FC = () => {
           grpN.setAttribute("opacity", negFade.toFixed(3));
         }
         items.push({ key: negKey, depth: -v.z });
+      }
+
+      // Gentle 2D separation so two close axis labels never collide
+      for (let i = 0; i < placedLabels.length; i++) {
+        for (let j = i + 1; j < placedLabels.length; j++) {
+          const a = placedLabels[i];
+          const b = placedLabels[j];
+          const dy = a.y - b.y;
+          const dx = a.x - b.x;
+          if (Math.abs(dy) < 12 && Math.abs(dx) < 28) {
+            const push = (12 - Math.abs(dy)) * 0.55;
+            if (dy <= 0) { a.y -= push; b.y += push; } else { a.y += push; b.y -= push; }
+          }
+        }
+      }
+      for (const lbl of placedLabels) {
+        const textP = textRefs.current[lbl.key];
+        if (!textP) continue;
+        const clampedX = Math.max(12, Math.min(100, lbl.x));
+        const clampedY = Math.max(12, Math.min(100, lbl.y));
+        const anchor = lbl.vx > 0.35 ? "start" : lbl.vx < -0.35 ? "end" : "middle";
+        textP.setAttribute("x", clampedX.toFixed(2));
+        textP.setAttribute("y", (clampedY + 3.2).toFixed(2));
+        textP.setAttribute("text-anchor", anchor);
+        textP.setAttribute("opacity", lbl.depth < -0.5 ? "0.45" : "1");
       }
 
       // Painter's depth-sort: back-to-front so front arms cleanly overlap rear arms
@@ -300,7 +325,7 @@ export const AxisBars: React.FC = () => {
               : "Live 3D orientation gizmo (click to align, double-click to reverse)"
       }
     >
-      <svg ref={svgRef} viewBox="0 0 96 96" width="96" height="96" className="axis-svg">
+      <svg ref={svgRef} viewBox="0 0 112 112" width="104" height="104" className="axis-svg">
         {/* Subtle origin ring rendered behind arms when centered */}
         <circle cx={CX} cy={CY} r="3" className="axis-origin-dot" />
 
@@ -359,7 +384,7 @@ export const AxisBars: React.FC = () => {
                   ref={(el) => { dotRefs.current[posKey] = el; }}
                   cx={CX}
                   cy={CY}
-                  r="4.2"
+                  r="3.2"
                   fill={color}
                 />
                 <text
@@ -369,6 +394,7 @@ export const AxisBars: React.FC = () => {
                   fill={color}
                   textAnchor="middle"
                   className="axis-svg-label"
+                  style={{ fontSize: "9.5px", fontWeight: 600 }}
                 >
                   {ax.label}
                 </text>

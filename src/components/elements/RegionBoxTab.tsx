@@ -9,6 +9,8 @@ import { useZarrStore } from "@/stores/ZarrStore";
 import { useLanguageStore } from "@/lib/i18n";
 import { useAxisIndices } from "@/hooks";
 import { exportSeriesToCsv } from "@/lib/oceanAnalytics";
+import { resolveRegionSliceIndices } from "@/lib/axisOrientation";
+import { showToast } from "@/lib/toast";
 import type { NativeNetCDFClient, RegionStatsResult } from "@/data/loaders/loadNativeNetCDF";
 
 const PRESETS: { id: string; zh: string; en: string; lat: [number, number]; lon: [number, number] }[] = [
@@ -30,7 +32,12 @@ export const RegionBoxTab: React.FC = () => {
   const variable = useGlobalStore((s) => s.variable);
   const units = useGlobalStore((s) => s.units);
   const dataShape = useGlobalStore((s) => s.dataShape);
+  const dimNames = useGlobalStore((s) => s.dimNames);
+  const dimUnits = useGlobalStore((s) => s.dimUnits);
+  const zMeta = useGlobalStore((s) => s.zMeta);
   const ncModule = useZarrStore((s) => s.ncModule) as NativeNetCDFClient | null;
+  const ndSlices = useZarrStore((s) => s.ndSlices);
+  const axisMapping = useZarrStore((s) => s.axisMapping);
   const animProg = usePlotStore((s) => s.animProg);
   const { zIdx } = useAxisIndices();
 
@@ -46,12 +53,18 @@ export const RegionBoxTab: React.FC = () => {
 
   const isNative = Boolean(ncModule && (ncModule as any).isNative && typeof ncModule.getRegionStats === "function");
 
-  const getBounds = () => ({
-    latMin: Number(latMin),
-    latMax: Number(latMax),
-    lonMin: Number(lonMin),
-    lonMax: Number(lonMax),
-  });
+  const getBounds = () => {
+    const rawLatMin = Number(latMin);
+    const rawLatMax = Number(latMax);
+    const rawLonMin = Number(lonMin);
+    const rawLonMax = Number(lonMax);
+    return {
+      latMin: rawLatMin,
+      latMax: rawLatMax,
+      lonMin: rawLonMin,
+      lonMax: rawLonMax,
+    };
+  };
 
   const handleCompute = async () => {
     if (!variable || !isNative || !ncModule) {
@@ -63,17 +76,39 @@ export const RegionBoxTab: React.FC = () => {
       setErr(zh ? "请输入有效的经纬度数值" : "Enter valid numeric lat/lon bounds.");
       return;
     }
+    if (b.latMin === b.latMax || b.lonMin === b.lonMax) {
+      setErr(zh ? "经纬度上下界不能相同" : "Latitude/longitude min and max must differ.");
+      return;
+    }
+    const normLatMin = Math.min(b.latMin, b.latMax);
+    const normLatMax = Math.max(b.latMin, b.latMax);
+    if (normLatMin !== b.latMin) {
+      setLatMin(String(normLatMin));
+      setLatMax(String(normLatMax));
+    }
     setBusy(true);
     setErr(null);
     setMsg(null);
     try {
-      const zLen = dataShape.length >= 3 ? dataShape[0] : 1;
-      const curIdx = zLen > 1 ? Math.round(animProg * (zLen - 1)) : 0;
+      const metaEntry = (Array.isArray(zMeta) ? zMeta.find((m: any) => m?.name === variable) : null) as { shape?: number[] } | null;
+      const { depthIdx, timeIdx } = resolveRegionSliceIndices({
+        dimNames,
+        dimUnits,
+        zIdx,
+        dataShape,
+        animProg,
+        axisMapping,
+        ndSlices,
+        fullShape: Array.isArray(metaEntry?.shape) ? metaEntry.shape : undefined,
+      });
       const data = await ncModule.getRegionStats({
         variable,
-        ...b,
-        depthIdx: zIdx === 1 ? curIdx : 0,
-        timeIdx: zIdx === 0 ? curIdx : 0,
+        latMin: normLatMin,
+        latMax: normLatMax,
+        lonMin: b.lonMin,
+        lonMax: b.lonMax,
+        depthIdx,
+        timeIdx,
       });
       setRes(data);
     } catch (e) {
@@ -102,11 +137,16 @@ export const RegionBoxTab: React.FC = () => {
         [res.mean ?? NaN, res.std ?? NaN, res.min ?? NaN, res.max ?? NaN, res.validCount]
       );
     }
+    showToast(zh ? "已导出区域统计 CSV" : "Exported region CSV", "success");
   };
 
   const handleCropNc = async () => {
     if (!variable || !isNative || !ncModule) return;
     const b = getBounds();
+    if (![b.latMin, b.latMax, b.lonMin, b.lonMax].every(Number.isFinite)) {
+      setErr(zh ? "请输入有效的经纬度数值" : "Enter valid numeric lat/lon bounds.");
+      return;
+    }
     const bridge = (window as any).browzarrDesktop;
     setCropBusy(true);
     setErr(null);
@@ -118,6 +158,7 @@ export const RegionBoxTab: React.FC = () => {
           title: zh ? "保存裁剪后的 NetCDF 文件" : "Save Cropped NetCDF",
           defaultPath: `${variable}_crop.nc`,
           filters: [{ name: "NetCDF4", extensions: ["nc"] }],
+          skipWrite: true,
         });
         outPath = typeof picked === "string" ? picked : picked?.filePath || "";
       }
@@ -125,12 +166,19 @@ export const RegionBoxTab: React.FC = () => {
         setCropBusy(false);
         return;
       }
-      const saved = await ncModule.cropExportNetCDF({ variable, ...b, outPath });
-      setMsg(
-        zh
-          ? `已导出裁剪 .nc（[${saved.shape.join("×")}] · ${(saved.bytesWritten / 1024).toFixed(1)} KB）`
-          : `Saved cropped .nc ([${saved.shape.join("×")}] · ${(saved.bytesWritten / 1024).toFixed(1)} KB)`
-      );
+      const saved = await ncModule.cropExportNetCDF({
+        variable,
+        latMin: Math.min(b.latMin, b.latMax),
+        latMax: Math.max(b.latMin, b.latMax),
+        lonMin: b.lonMin,
+        lonMax: b.lonMax,
+        outPath,
+      });
+      const doneText = zh
+        ? `已导出裁剪 .nc（[${saved.shape.join("×")}] · ${(saved.bytesWritten / 1024).toFixed(1)} KB）`
+        : `Saved cropped .nc ([${saved.shape.join("×")}] · ${(saved.bytesWritten / 1024).toFixed(1)} KB)`;
+      setMsg(doneText);
+      showToast(doneText, "success");
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -173,6 +221,8 @@ export const RegionBoxTab: React.FC = () => {
               setLatMax(String(pr.lat[1]));
               setLonMin(String(pr.lon[0]));
               setLonMax(String(pr.lon[1]));
+              setErr(null);
+              setMsg(null);
             }}
             className="h-6 px-2 rounded-md border border-border/60 bg-background/60 hover:bg-muted text-[10.5px] cursor-pointer"
           >
@@ -184,19 +234,39 @@ export const RegionBoxTab: React.FC = () => {
       <div className="grid grid-cols-2 gap-2 text-[11px]">
         <label className="space-y-0.5">
           <span className="text-muted-foreground">{zh ? "南纬 (Lat Min)" : "Lat Min"}</span>
-          <input value={latMin} onChange={(e) => setLatMin(e.target.value)} className="w-full h-7 rounded-md border border-input bg-background/70 px-2 font-mono text-[11px]" />
+          <input
+            value={latMin}
+            onChange={(e) => { setLatMin(e.target.value); setErr(null); setMsg(null); }}
+            onKeyDown={(e) => { if (e.key === "Enter") void handleCompute(); }}
+            className="w-full h-7 rounded-md border border-input bg-background/70 px-2 font-mono text-[11px]"
+          />
         </label>
         <label className="space-y-0.5">
           <span className="text-muted-foreground">{zh ? "北纬 (Lat Max)" : "Lat Max"}</span>
-          <input value={latMax} onChange={(e) => setLatMax(e.target.value)} className="w-full h-7 rounded-md border border-input bg-background/70 px-2 font-mono text-[11px]" />
+          <input
+            value={latMax}
+            onChange={(e) => { setLatMax(e.target.value); setErr(null); setMsg(null); }}
+            onKeyDown={(e) => { if (e.key === "Enter") void handleCompute(); }}
+            className="w-full h-7 rounded-md border border-input bg-background/70 px-2 font-mono text-[11px]"
+          />
         </label>
         <label className="space-y-0.5">
           <span className="text-muted-foreground">{zh ? "西经 (Lon Min)" : "Lon Min"}</span>
-          <input value={lonMin} onChange={(e) => setLonMin(e.target.value)} className="w-full h-7 rounded-md border border-input bg-background/70 px-2 font-mono text-[11px]" />
+          <input
+            value={lonMin}
+            onChange={(e) => { setLonMin(e.target.value); setErr(null); setMsg(null); }}
+            onKeyDown={(e) => { if (e.key === "Enter") void handleCompute(); }}
+            className="w-full h-7 rounded-md border border-input bg-background/70 px-2 font-mono text-[11px]"
+          />
         </label>
         <label className="space-y-0.5">
           <span className="text-muted-foreground">{zh ? "东经 (Lon Max)" : "Lon Max"}</span>
-          <input value={lonMax} onChange={(e) => setLonMax(e.target.value)} className="w-full h-7 rounded-md border border-input bg-background/70 px-2 font-mono text-[11px]" />
+          <input
+            value={lonMax}
+            onChange={(e) => { setLonMax(e.target.value); setErr(null); setMsg(null); }}
+            onKeyDown={(e) => { if (e.key === "Enter") void handleCompute(); }}
+            className="w-full h-7 rounded-md border border-input bg-background/70 px-2 font-mono text-[11px]"
+          />
         </label>
       </div>
 
