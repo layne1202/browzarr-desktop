@@ -21,8 +21,6 @@ export type PersistedPrefs = {
     skippedUpdateVersion?: string | null;
   };
   plot?: {
-    plotType?: string;
-    useOrtho?: boolean;
     nanColor?: string;
     nanTransparency?: number;
     showBorders?: boolean;
@@ -119,8 +117,6 @@ function buildPayload(): PersistedPrefs {
       skippedUpdateVersion: p.skippedUpdateVersion ?? null,
     },
     plot: {
-      plotType: p.plotType,
-      useOrtho: p.useOrtho,
       nanColor: p.nanColor,
       nanTransparency: p.nanTransparency,
       showBorders: p.showBorders,
@@ -223,7 +219,7 @@ function applySavedPrefs(saved: PersistedPrefs) {
     if (saved.plot && typeof saved.plot === "object") {
       const sp = saved.plot;
       usePlotStore.setState({
-        // Always open on the clean orthographic globe centered at 130°E
+        // Always open on orthographic Sphere (not a persistent preference)
         plotType: "sphere",
         useOrtho: true,
         // Schema v6 migrates default centralLon once to 160°W (-160); preserves user edits afterwards
@@ -292,8 +288,6 @@ function applySavedPrefs(saved: PersistedPrefs) {
 function attachSubscriptions() {
   usePlotStore.subscribe((state, prev) => {
     if (
-      state.plotType !== prev.plotType ||
-      state.useOrtho !== prev.useOrtho ||
       state.nanColor !== prev.nanColor ||
       state.nanTransparency !== prev.nanTransparency ||
       state.showBorders !== prev.showBorders ||

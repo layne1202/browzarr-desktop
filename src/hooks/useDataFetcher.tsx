@@ -205,7 +205,18 @@ export const useDataFetcher = () => {
                                     valueScales[0] = { minVal: info.p2, maxVal: info.p98 };
                                 }
                             } else {
-                                usePlotStore.setState({ sparseInfo: null, sparseViewMode: 'slice', sparseBoost: false });
+                                const curIsBC = useGlobalStore.getState().borderCompatible;
+                                usePlotStore.setState({
+                                    sparseInfo: null,
+                                    sparseViewMode: 'slice',
+                                    sparseBoost: false,
+                                    // Always default each fresh load to orthographic Sphere when supported (not a persistent pref)
+                                    ...(curIsBC
+                                        ? { plotType: 'sphere' as const, useOrtho: true }
+                                        : usePlotStore.getState().plotType === 'sphere'
+                                            ? { plotType: 'flat' as const }
+                                            : {}),
+                                });
                             }
                         } catch (sparseErr) {
                             console.warn("Sparse coverage detection failed:", sparseErr);
