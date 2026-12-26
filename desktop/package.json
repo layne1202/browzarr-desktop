@@ -4,6 +4,10 @@
   "description": "Pelagic — Native NetCDF4/HDF5 + WebGPU 3D Scientific Dataset Viewer by layne",
   "main": "main.js",
   "author": "layne",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/layne1202/pelagic.git"
+  },
   "scripts": {
     "start": "electron .",
     "build:backend": "python build_backend.py",
@@ -14,6 +18,7 @@
   "build": {
     "appId": "com.layne.pelagic",
     "productName": "Pelagic",
+    "publish": null,
     "artifactName": "${productName}-${version}-${os}-${arch}-${target}.${ext}",
     "directories": {
       "output": "dist"
