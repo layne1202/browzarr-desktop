@@ -249,17 +249,120 @@ export class NativeNetCDFClient {
     };
   }
 
-  async getTemporalField(params: {
-    variable: string;
-    mode: string;
-    depthIdx?: number | null;
-    targetMonth?: number | null;
-    targetTimeIdx?: number | null;
-    yearStart?: number | null;
-    yearEnd?: number | null;
-    stride?: number;
-  }): Promise<{ data: Float32Array; sigMask: Uint8Array | null; meta: any }> {
+  async getTemporalField(
+    params: {
+      variable: string;
+      mode: string;
+      depthIdx?: number | null;
+      targetMonth?: number | null;
+      targetTimeIdx?: number | null;
+      yearStart?: number | null;
+      yearEnd?: number | null;
+      stride?: number;
+    },
+    opts?: {
+      onProgress?: (p: {
+        done: number;
+        total: number;
+        pct: number;
+        currentLabel: string;
+        elapsedMs: number;
+        etaMs: number | null;
+        cached: boolean;
+      }) => void;
+      signal?: AbortSignal;
+      onJobId?: (jobId: string) => void;
+    }
+  ): Promise<{ data: Float32Array; sigMask: Uint8Array | null; meta: any }> {
     if (this.closed) throw new Error('Dataset session is already closed');
+
+    // Use async job endpoints when progress callback is requested (non-blocking + cancellable)
+    if (opts?.onProgress) {
+      const startRes = await fetch('/api/nc/temporal_field_start', {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ sessionId: this.sessionId, ...params }),
+      });
+      const startJson = await startRes.json();
+      if (!startRes.ok || !startJson?.ok || !startJson?.jobId) {
+        throw new Error(startJson?.error || `temporal_field_start failed (${startRes.status})`);
+      }
+      const jobId = String(startJson.jobId);
+      opts.onJobId?.(jobId);
+
+      const cancelRemote = () => {
+        void fetch('/api/nc/temporal_field_cancel', {
+          method: 'POST',
+          headers: this.headers(),
+          body: JSON.stringify({ jobId }),
+        }).catch(() => {});
+      };
+      if (opts.signal) {
+        if (opts.signal.aborted) {
+          cancelRemote();
+          throw new DOMException('Cancelled', 'AbortError');
+        }
+        opts.signal.addEventListener('abort', cancelRemote, { once: true });
+      }
+      try {
+        while (true) {
+          if (opts.signal?.aborted) {
+            cancelRemote();
+            throw new DOMException('Cancelled', 'AbortError');
+          }
+          const stRes = await fetch('/api/nc/temporal_field_status', {
+            method: 'POST',
+            headers: this.headers(),
+            body: JSON.stringify({ jobId }),
+          });
+          const st = await stRes.json();
+          if (!stRes.ok || !st?.ok) {
+            throw new Error(st?.error || `temporal_field_status failed (${stRes.status})`);
+          }
+          opts.onProgress({
+            done: Number(st.done ?? 0),
+            total: Number(st.total ?? 0),
+            pct: Number(st.pct ?? 0),
+            currentLabel: String(st.currentLabel ?? ''),
+            elapsedMs: Number(st.elapsedMs ?? 0),
+            etaMs: typeof st.etaMs === 'number' ? st.etaMs : null,
+            cached: Boolean(st.cached),
+          });
+          if (st.status === 'done') break;
+          if (st.status === 'cancelled') throw new DOMException('Cancelled', 'AbortError');
+          if (st.status === 'error') throw new Error(st.error || 'Temporal computation failed');
+          await new Promise((r) => setTimeout(r, 180));
+        }
+
+        const res = await fetch('/api/nc/temporal_field_result', {
+          method: 'POST',
+          headers: this.headers(),
+          body: JSON.stringify({ jobId }),
+        });
+        if (!res.ok) {
+          let msg = `temporal_field_result failed (HTTP ${res.status})`;
+          try {
+            const j = await res.json();
+            if (j?.error) msg = j.error;
+          } catch {}
+          throw new Error(msg);
+        }
+        const metaRaw = res.headers.get('X-Meta') || '{}';
+        const meta = JSON.parse(metaRaw);
+        const buf = await res.arrayBuffer();
+        const sigBytes = Number(meta.sigBytes ?? 0);
+        if (!Number.isFinite(sigBytes) || sigBytes < 0 || sigBytes > buf.byteLength) {
+          throw new Error('Malformed temporal_field response payload');
+        }
+        const dataLen = buf.byteLength - sigBytes;
+        const data = new Float32Array(buf, 0, Math.floor(dataLen / 4));
+        const sigMask = sigBytes > 0 ? new Uint8Array(buf, dataLen, sigBytes) : null;
+        return { data, sigMask, meta };
+      } finally {
+        if (opts.signal) opts.signal.removeEventListener('abort', cancelRemote);
+      }
+    }
+
     const res = await fetch('/api/nc/temporal_field', {
       method: 'POST',
       headers: this.headers(),

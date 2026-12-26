@@ -38,7 +38,7 @@ export const UpdateModal: React.FC = () => {
   const [progress, setProgress] = useState({ pct: 0, recv: 0, total: 0 });
   const [errorMsg, setErrorMsg] = useState("");
 
-  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.12.5";
+  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.12.6";
 
   const runCheck = useCallback(async () => {
     setPhase("checking");
@@ -241,7 +241,7 @@ export const UpdateModal: React.FC = () => {
 
               {info.notes && (
                 <div className="rounded-xl border border-border/60 bg-muted/35 p-3 max-h-[140px] overflow-y-auto text-[11.5px] leading-relaxed text-muted-foreground whitespace-pre-wrap">
-                  {info.notes.slice(0, 600)}
+                  {info.notes.slice(0, 1200)}
                 </div>
               )}
 

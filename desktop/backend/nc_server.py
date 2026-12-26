@@ -1281,6 +1281,47 @@ def compute_point_profile(
         return res
 
 
+from collections import OrderedDict
+
+
+_TEMPORAL_JOBS_LOCK = threading.Lock()
+_TEMPORAL_JOBS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+_TEMPORAL_JOB_MAX = 16
+
+
+def _prune_temporal_jobs_locked() -> None:
+    now = _time.perf_counter()
+    dead = [
+        jid for jid, j in _TEMPORAL_JOBS.items()
+        if j.get("status") != "running" and (now - j.get("updatedAt", now)) > 300.0
+    ]
+    for jid in dead:
+        _TEMPORAL_JOBS.pop(jid, None)
+    while len(_TEMPORAL_JOBS) > _TEMPORAL_JOB_MAX:
+        first_id = next(iter(_TEMPORAL_JOBS))
+        if _TEMPORAL_JOBS[first_id].get("status") == "running":
+            break
+        _TEMPORAL_JOBS.pop(first_id, None)
+
+
+def _cache_get(cache: "OrderedDict[Any, Any]", key: Any) -> Any:
+    val = cache.get(key)
+    if val is not None:
+        cache.move_to_end(key)
+    return val
+
+
+def _cache_put(cache: "OrderedDict[Any, Any]", key: Any, val: Any, max_items: int) -> None:
+    cache[key] = val
+    cache.move_to_end(key)
+    while len(cache) > max_items:
+        cache.popitem(last=False)
+
+
+class _TemporalCancelledError(RuntimeError):
+    pass
+
+
 def compute_temporal_field(
     entry: dict[str, Any],
     var_name: str,
@@ -1291,11 +1332,14 @@ def compute_temporal_field(
     year_start: int | None = None,
     year_end: int | None = None,
     stride: int = 1,
+    progress_cb: Any = None,
+    cancel_check: Any = None,
 ) -> tuple[np.ndarray, np.ndarray | None, dict[str, Any]]:
     """
     Constant-RAM streaming temporal statistics across arbitrary multi-file NetCDF datasets
     (e.g. 774 GLOBAL_DO files / 49 GB or 1,512 EN4 files / 45 GB) for one depth layer at a time.
-    Uses Welford / OLS sufficient-statistics accumulators (<20 MB peak RAM regardless of file count).
+    Uses centered OLS accumulators (full float64 precision), per-session result/climatology LRU
+    caches (instant repeat queries & anomaly month switching), progress callbacks, and cancellation.
     """
     t0_wall = _time.perf_counter()
     stride = max(1, int(stride))
@@ -1358,6 +1402,21 @@ def compute_temporal_field(
         if not selected:
             raise ValueError("No timesteps match the selected mode / year range")
 
+        temporal_cache: "OrderedDict[Any, Any]" = entry.setdefault("temporalCache", OrderedDict())
+        clim_cache: "OrderedDict[Any, Any]" = entry.setdefault("climCache", OrderedDict())
+        norm_month = int(target_month) if (target_month is not None and 1 <= int(target_month) <= 12) else None
+        norm_tidx = int(target_time_idx or 0) if mode == "anomaly" else None
+        result_key = (var_name, mode, di, norm_month, norm_tidx, year_start, year_end, stride)
+        cached_res = _cache_get(temporal_cache, result_key)
+        if cached_res is not None:
+            c_arr, c_sig, c_meta = cached_res
+            hit_meta = dict(c_meta)
+            hit_meta["cached"] = True
+            hit_meta["elapsedMs"] = round((_time.perf_counter() - t0_wall) * 1000.0, 1)
+            if progress_cb:
+                progress_cb(len(selected), len(selected), "cache hit", True)
+            return c_arr, c_sig, hit_meta
+
         def read_2d(rec: dict[str, Any]) -> np.ndarray:
             ds_i = _get_multi_dataset(entry, rec["fileIdx"])
             starts = [0] * len(dims)
@@ -1378,6 +1437,7 @@ def compute_temporal_field(
                 arr2d = arr2d.reshape(ny, nx)
             return arr2d
 
+        total_steps = len(selected)
         sig_mask: np.ndarray | None = None
         sig_pct: float | None = None
 
@@ -1388,18 +1448,24 @@ def compute_temporal_field(
             sy = np.zeros((ny, nx), dtype=np.float64)
             sxy = np.zeros((ny, nx), dtype=np.float64)
             syy = np.zeros((ny, nx), dtype=np.float64)
+            # Center time coordinate at x0 to avoid catastrophic cancellation in Sxx = sum(x^2) - (sum x)^2 / n
+            x0 = float(selected[0]["fracYear"])
 
-            for r in selected:
-                sl = read_2d(r).astype(np.float64, copy=False)
+            for step_i, r in enumerate(selected, 1):
+                if cancel_check and cancel_check():
+                    raise _TemporalCancelledError("Cancelled by user")
+                sl = np.asarray(read_2d(r), dtype=np.float64)
                 fin = np.isfinite(sl)
-                x = float(r["fracYear"])
+                dx = float(r["fracYear"]) - x0
                 n_acc[fin] += 1
                 v = sl[fin]
-                sx[fin] += x
-                sxx[fin] += x * x
+                sx[fin] += dx
+                sxx[fin] += dx * dx
                 sy[fin] += v
-                sxy[fin] += x * v
+                sxy[fin] += dx * v
                 syy[fin] += v * v
+                if progress_cb:
+                    progress_cb(step_i, total_steps, str(r.get("label", "")), False)
 
             out = np.full((ny, nx), np.nan, dtype=np.float32)
             sig_mask = np.zeros((ny, nx), dtype=np.uint8)
@@ -1418,9 +1484,10 @@ def compute_temporal_field(
                 se = np.sqrt((sse / df) / np.maximum(sxx_c, 1e-12))
                 t_abs = np.where(se > 1e-15, np.abs(slope / np.maximum(se, 1e-15)), 0.0)
                 sig_local = np.zeros(nf.shape, dtype=np.uint8)
-                for k_df in np.unique(df.astype(np.int32)):
+                df_int = df.astype(np.int32)
+                for k_df in np.unique(df_int):
                     crit = _t_crit_95(int(k_df))
-                    mask_df = (df.astype(np.int32) == k_df) & good & (t_abs >= crit)
+                    mask_df = (df_int == k_df) & good & (t_abs >= crit)
                     sig_local[mask_df] = 1
                 vals_out = np.full_like(nf, np.nan, dtype=np.float64)
                 vals_out[good] = slope[good] * 10.0  # per decade!
@@ -1431,19 +1498,39 @@ def compute_temporal_field(
             label_zh = "多文件线性趋势 (/10yr)"
             label_en = "Multi-file Trend (/10yr)"
         else:
-            sum_acc = np.zeros((ny, nx), dtype=np.float64)
-            cnt_acc = np.zeros((ny, nx), dtype=np.int32)
-            for r in selected:
-                sl = read_2d(r).astype(np.float64, copy=False)
-                fin = np.isfinite(sl)
-                sum_acc[fin] += sl[fin]
-                cnt_acc[fin] += 1
-            mean_arr = np.full((ny, nx), np.nan, dtype=np.float32)
-            ok = cnt_acc > 0
-            mean_arr[ok] = (sum_acc[ok] / cnt_acc[ok]).astype(np.float32)
+            clim_key = (var_name, di, norm_month if mode in ("climatology", "anomaly") else mode, year_start, year_end, stride)
+            mean_arr = _cache_get(clim_cache, clim_key) if mode in ("climatology", "anomaly") else None
+            cached_cur_sl: np.ndarray | None = None
+            used_clim_cache = mean_arr is not None
+            if mean_arr is None:
+                sum_acc = np.zeros((ny, nx), dtype=np.float64)
+                cnt_acc = np.zeros((ny, nx), dtype=np.int32)
+                target_file = anomaly_rec["fileIdx"] if anomaly_rec is not None else -1
+                target_lt = anomaly_rec["localT"] if anomaly_rec is not None else -1
+                for step_i, r in enumerate(selected, 1):
+                    if cancel_check and cancel_check():
+                        raise _TemporalCancelledError("Cancelled by user")
+                    sl_raw = read_2d(r)
+                    if anomaly_rec is not None and r["fileIdx"] == target_file and r["localT"] == target_lt:
+                        cached_cur_sl = np.asarray(sl_raw, dtype=np.float32)
+                    sl = np.asarray(sl_raw, dtype=np.float64)
+                    fin = np.isfinite(sl)
+                    sum_acc[fin] += sl[fin]
+                    cnt_acc[fin] += 1
+                    if progress_cb:
+                        progress_cb(step_i, total_steps, str(r.get("label", "")), False)
+                mean_arr = np.full((ny, nx), np.nan, dtype=np.float32)
+                ok = cnt_acc > 0
+                mean_arr[ok] = (sum_acc[ok] / cnt_acc[ok]).astype(np.float32)
+                if mode in ("climatology", "anomaly"):
+                    _cache_put(clim_cache, clim_key, mean_arr, 24)
+            elif progress_cb:
+                progress_cb(total_steps, total_steps, "climatology cache", True)
 
             if mode == "anomaly" and anomaly_rec is not None:
-                cur_sl = read_2d(anomaly_rec)
+                if cancel_check and cancel_check():
+                    raise _TemporalCancelledError("Cancelled by user")
+                cur_sl = cached_cur_sl if cached_cur_sl is not None else np.asarray(read_2d(anomaly_rec), dtype=np.float32)
                 out = (cur_sl - mean_arr).astype(np.float32)
                 label_zh = f"{anomaly_rec['label']} 距平"
                 label_en = f"{anomaly_rec['label']} Anomaly"
@@ -1460,6 +1547,7 @@ def compute_temporal_field(
                 out = mean_arr
                 label_zh = "多年平均"
                 label_en = "Annual Mean"
+            _used_cache = used_clim_cache
 
         finite = out[np.isfinite(out)]
         min_v = _finite_or_none(np.nanmin(finite)) if finite.size else 0.0
@@ -1483,9 +1571,99 @@ def compute_temporal_field(
             "depthIdx": di,
             "labelZh": label_zh,
             "labelEn": label_en,
+            "cached": False if mode == "trend" else bool(_used_cache),
             "elapsedMs": round((_time.perf_counter() - t0_wall) * 1000.0, 1),
         }
-        return np.ascontiguousarray(out, dtype=np.float32), (np.ascontiguousarray(sig_mask, dtype=np.uint8) if sig_mask is not None else None), meta
+        out_c = np.ascontiguousarray(out, dtype=np.float32)
+        sig_c = np.ascontiguousarray(sig_mask, dtype=np.uint8) if sig_mask is not None else None
+        _cache_put(temporal_cache, result_key, (out_c, sig_c, meta), 16)
+        return out_c, sig_c, meta
+
+
+def _start_temporal_job(entry: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    job_id = secrets.token_hex(12)
+    params = (
+        str(body["variable"]),
+        str(body.get("mode", "annual")),
+        int(body["depthIdx"]) if body.get("depthIdx") is not None else None,
+        int(body["targetMonth"]) if body.get("targetMonth") is not None else None,
+        int(body["targetTimeIdx"]) if body.get("targetTimeIdx") is not None else None,
+        int(body["yearStart"]) if body.get("yearStart") is not None else None,
+        int(body["yearEnd"]) if body.get("yearEnd") is not None else None,
+        int(body.get("stride", 1)),
+    )
+    job: dict[str, Any] = {
+        "jobId": job_id,
+        "status": "running",
+        "done": 0,
+        "total": 0,
+        "pct": 0,
+        "currentLabel": "",
+        "elapsedMs": 0.0,
+        "etaMs": None,
+        "cached": False,
+        "cancel": False,
+        "error": None,
+        "result": None,
+        "startedAt": _time.perf_counter(),
+        "updatedAt": _time.perf_counter(),
+    }
+    with _TEMPORAL_JOBS_LOCK:
+        _prune_temporal_jobs_locked()
+        _TEMPORAL_JOBS[job_id] = job
+
+    def progress_cb(done: int, total: int, label: str, cached: bool) -> None:
+        now = _time.perf_counter()
+        elapsed = (now - job["startedAt"]) * 1000.0
+        pct = int(round((done / max(1, total)) * 100))
+        eta = None
+        if not cached and done > 0 and total > done:
+            eta = round((elapsed / done) * (total - done), 0)
+        with _TEMPORAL_JOBS_LOCK:
+            job["done"] = int(done)
+            job["total"] = int(total)
+            job["pct"] = max(0, min(100, pct))
+            job["currentLabel"] = label
+            job["elapsedMs"] = round(elapsed, 1)
+            job["etaMs"] = eta
+            job["cached"] = bool(cached)
+            job["updatedAt"] = now
+
+    def cancel_check() -> bool:
+        with _TEMPORAL_JOBS_LOCK:
+            return bool(job["cancel"])
+
+    def worker() -> None:
+        try:
+            arr, sig_mask, meta = compute_temporal_field(
+                entry,
+                *params,
+                progress_cb=progress_cb,
+                cancel_check=cancel_check,
+            )
+            now = _time.perf_counter()
+            with _TEMPORAL_JOBS_LOCK:
+                job["result"] = (arr, sig_mask, meta)
+                job["status"] = "done"
+                job["pct"] = 100
+                job["done"] = job["total"] or int(meta.get("sampledCount", 1))
+                job["total"] = job["total"] or job["done"]
+                job["elapsedMs"] = round((now - job["startedAt"]) * 1000.0, 1)
+                job["etaMs"] = 0
+                job["cached"] = bool(meta.get("cached", False))
+                job["updatedAt"] = now
+        except _TemporalCancelledError:
+            with _TEMPORAL_JOBS_LOCK:
+                job["status"] = "cancelled"
+                job["updatedAt"] = _time.perf_counter()
+        except Exception as exc:
+            with _TEMPORAL_JOBS_LOCK:
+                job["status"] = "error"
+                job["error"] = str(exc)
+                job["updatedAt"] = _time.perf_counter()
+
+    threading.Thread(target=worker, daemon=True).start()
+    return {"jobId": job_id}
 
 
 class SessionStore:
@@ -3019,6 +3197,77 @@ class BrowzarrHandler(BaseHTTPRequestHandler):
                     int(body.get("timeIdx", 0)),
                 )
                 self._send_json(HTTPStatus.OK, {"ok": True, **res})
+                return
+
+            if path == "/api/nc/temporal_field_start":
+                entry = store.get(body["sessionId"])
+                res = _start_temporal_job(entry, body)
+                self._send_json(HTTPStatus.OK, {"ok": True, **res})
+                return
+
+            if path == "/api/nc/temporal_field_status":
+                jid = str(body.get("jobId", ""))
+                with _TEMPORAL_JOBS_LOCK:
+                    job = _TEMPORAL_JOBS.get(jid)
+                    if job is None:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Job not found"})
+                        return
+                    snap = {
+                        "ok": True,
+                        "status": job["status"],
+                        "done": job["done"],
+                        "total": job["total"],
+                        "pct": job["pct"],
+                        "currentLabel": job["currentLabel"],
+                        "elapsedMs": job["elapsedMs"],
+                        "etaMs": job["etaMs"],
+                        "cached": job["cached"],
+                        "error": job["error"],
+                    }
+                self._send_json(HTTPStatus.OK, snap)
+                return
+
+            if path == "/api/nc/temporal_field_cancel":
+                jid = str(body.get("jobId", ""))
+                with _TEMPORAL_JOBS_LOCK:
+                    job = _TEMPORAL_JOBS.get(jid)
+                    if job is not None and job["status"] == "running":
+                        job["cancel"] = True
+                self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+
+            if path == "/api/nc/temporal_field_result":
+                jid = str(body.get("jobId", ""))
+                with _TEMPORAL_JOBS_LOCK:
+                    job = _TEMPORAL_JOBS.get(jid)
+                    if job is None or job.get("status") != "done" or job.get("result") is None:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Result not ready"})
+                        return
+                    arr, sig_mask, meta = job["result"]
+                    _TEMPORAL_JOBS.pop(jid, None)
+                data_bytes = memoryview(arr).cast("B")
+                sig_bytes = memoryview(sig_mask).cast("B") if sig_mask is not None else b""
+                total_len = len(data_bytes) + len(sig_bytes)
+                meta_out = dict(meta)
+                meta_out["sigBytes"] = len(sig_bytes)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(total_len))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Meta", json.dumps(meta_out, ensure_ascii=True, allow_nan=False))
+                self.end_headers()
+                step = 8 * 1024 * 1024
+                try:
+                    for buf in (data_bytes, sig_bytes):
+                        if not buf:
+                            continue
+                        if len(buf) <= step:
+                            self.wfile.write(buf)
+                        else:
+                            for off in range(0, len(buf), step):
+                                self.wfile.write(buf[off : off + step])
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    self.close_connection = True
                 return
 
             if path == "/api/nc/temporal_field":

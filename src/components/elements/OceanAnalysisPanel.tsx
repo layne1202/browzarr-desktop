@@ -125,6 +125,16 @@ export const OceanAnalysisPanel = () => {
 
   const [panelPos, setPanelPos] = useState<{ x: number; y: number } | null>(null);
   const [busyTemporal, setBusyTemporal] = useState(false);
+  const [temporalProgress, setTemporalProgress] = useState<{
+    done: number;
+    total: number;
+    pct: number;
+    currentLabel: string;
+    elapsedMs: number;
+    etaMs: number | null;
+    cached: boolean;
+  } | null>(null);
+  const temporalAbortRef = useRef<AbortController | null>(null);
   const [sigPct, setSigPct] = useState<number | null>(null);
   const [temporalMsg, setTemporalMsg] = useState<string | null>(null);
   // Multi-file merged time-series, grid-point vertical profile & streaming climatology/trend controls
@@ -566,23 +576,48 @@ export const OceanAnalysisPanel = () => {
       return;
     }
     if (!ncModule?.getTemporalField || !variable) return;
+    temporalAbortRef.current?.abort();
+    const abortCtrl = new AbortController();
+    temporalAbortRef.current = abortCtrl;
     setBusyTemporal(true);
+    setTemporalProgress({ done: 0, total: 0, pct: 0, currentLabel: "", elapsedMs: 0, etaMs: null, cached: false });
     setTemporalMsg(null);
     setSigPct(null);
     try {
       saveOrigMetaOnce();
-      const tSlice = ndSlices?.[0];
+      // Resolve actual merged time dimension index (never hardcode axis 0)
+      const tDimIdx = dimNames.findIndex((n, i) => detectVolumeAxisLayout(n, dimUnits[i]) === "time");
+      const activeTimeAxis = tDimIdx >= 0 ? tDimIdx : 0;
+      const tSlice = ndSlices?.[activeTimeAxis];
       const curTimeIdx = Array.isArray(tSlice) ? (tSlice[0] ?? 0) : typeof tSlice === "number" ? tSlice : 0;
-      const { data: arr2d, sigMask, meta } = await ncModule.getTemporalField({
-        variable,
-        mode,
-        depthIdx: isDepth ? mfDepthIdx : null,
-        targetMonth: mode === "climatology" ? mfMonth : null,
-        targetTimeIdx: mode === "anomaly" ? curTimeIdx : null,
-        yearStart: mfYearStart || null,
-        yearEnd: mfYearEnd || null,
-        stride: mfStride,
-      });
+      const activeDepthIdx = isDepth
+        ? Math.max(0, Math.min(Math.max(0, (dataShape[0] ?? 1) - 1), mfDepthIdx))
+        : null;
+      const { data: arr2d, sigMask, meta } = await ncModule.getTemporalField(
+        {
+          variable,
+          mode,
+          depthIdx: activeDepthIdx,
+          targetMonth: mode === "climatology" ? mfMonth : null,
+          targetTimeIdx: mode === "anomaly" ? curTimeIdx : null,
+          yearStart: mfYearStart || null,
+          yearEnd: mfYearEnd || null,
+          stride: mfStride,
+        },
+        {
+          signal: abortCtrl.signal,
+          onProgress: (p: {
+            done: number;
+            total: number;
+            pct: number;
+            currentLabel: string;
+            elapsedMs: number;
+            etaMs: number | null;
+            cached: boolean;
+          }) => setTemporalProgress(p),
+        }
+      );
+      if (abortCtrl.signal.aborted) return;
       const ny = Number(meta.shape?.[0] ?? dataShape[dataShape.length - 2] ?? 1);
       const nx = Number(meta.shape?.[1] ?? dataShape[dataShape.length - 1] ?? 1);
       const targetShape = [1, ny, nx];
@@ -616,8 +651,8 @@ export const OceanAnalysisPanel = () => {
       if (meta.sigPct !== null && meta.sigPct !== undefined) setSigPct(Number(meta.sigPct));
       setTemporalMsg(
         zh
-          ? `流式计算完成（${meta.sampledCount} 步 · ${(meta.elapsedMs / 1000).toFixed(2)}s · ${meta.yearStart ?? ""}–${meta.yearEnd ?? ""}${meta.depth !== null && meta.depth !== undefined ? ` · depth=${Number(meta.depth).toFixed(1)}` : ""}）`
-          : `Streaming complete (${meta.sampledCount} steps · ${(meta.elapsedMs / 1000).toFixed(2)}s)`
+          ? `${meta.cached ? "命中缓存 · " : "流式计算完成 · "}${meta.sampledCount} 步 · ${(meta.elapsedMs / 1000).toFixed(2)}s · ${meta.yearStart ?? ""}–${meta.yearEnd ?? ""}${meta.depth !== null && meta.depth !== undefined ? ` · depth=${Number(meta.depth).toFixed(1)}` : ""}`
+          : `${meta.cached ? "Cached · " : "Complete · "}${meta.sampledCount} steps · ${(meta.elapsedMs / 1000).toFixed(2)}s`
       );
       const tex = ArrayToTexture(
         { data: finalData, shape: targetShape },
@@ -626,9 +661,17 @@ export const OceanAnalysisPanel = () => {
       );
       if (tex) setMainTextures(tex);
     } catch (e: any) {
-      setTemporalMsg(zh ? `计算失败：${e?.message ?? e}` : `Error: ${e?.message ?? e}`);
+      if (e?.name === "AbortError") {
+        setTemporalMsg(zh ? "已取消计算" : "Cancelled");
+      } else {
+        setTemporalMsg(zh ? `计算失败：${e?.message ?? e}` : `Error: ${e?.message ?? e}`);
+      }
     } finally {
-      setBusyTemporal(false);
+      if (temporalAbortRef.current === abortCtrl) {
+        temporalAbortRef.current = null;
+        setBusyTemporal(false);
+        setTemporalProgress(null);
+      }
     }
   };
 
@@ -1487,15 +1530,26 @@ export const OceanAnalysisPanel = () => {
                     <InfoTip
                       content={
                         zh
-                          ? "按文件名与 CF 日历解析月份；距平与趋势模式自动切换 balance 零对称色标，趋势附显著性检验 (p < 0.05)。"
-                          : "Decodes CF/filename months. Anomaly & trend auto-switch to diverging balance palette; trend includes p < 0.05 test."
+                          ? "按文件名与 CF 日历解析月份；距平与趋势自动切换 balance 零对称色标。趋势已采用中心化 OLS 提高数值精度，但未扣除月度季节循环与时间自相关（p < 0.05 仅供参考）。"
+                          : "Decodes CF/filename months. Anomaly & trend use diverging balance palette. Trend uses centered OLS; monthly seasonality & autocorrelation are not removed (p < 0.05 is indicative)."
                       }
                     />
                   </span>
                   {busyTemporal ? (
-                    <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400">
+                    <span className="inline-flex items-center gap-1.5 text-sky-700 dark:text-sky-400">
                       <Loader2 className="size-3 animate-spin" />
-                      {zh ? "计算中" : "Computing"}
+                      <span className="font-mono tabular-nums text-[10px]">
+                        {temporalProgress && temporalProgress.total > 0
+                          ? `${temporalProgress.done}/${temporalProgress.total} · ${temporalProgress.pct}%`
+                          : (zh ? "准备中…" : "Starting…")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => temporalAbortRef.current?.abort()}
+                        className="px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-[10px] font-medium cursor-pointer transition-colors"
+                      >
+                        {zh ? "取消" : "Cancel"}
+                      </button>
                     </span>
                   ) : sigPct !== null ? (
                     <span
@@ -1507,12 +1561,34 @@ export const OceanAnalysisPanel = () => {
                   ) : temporalMsg ? (
                     <span
                       title={temporalMsg}
-                      className="px-1.5 py-0.5 rounded-md bg-muted/70 text-foreground font-mono text-[10px] truncate max-w-[190px]"
+                      className="px-1.5 py-0.5 rounded-md bg-muted/70 text-foreground font-mono text-[10px] truncate max-w-[210px]"
                     >
-                      {zh ? "已完成" : "Ready"}
+                      {temporalMsg}
                     </span>
                   ) : null}
                 </div>
+                {busyTemporal && (
+                  <div className="space-y-1 px-0.5">
+                    <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-400 transition-all duration-200"
+                        style={{ width: `${Math.max(4, Math.min(100, temporalProgress?.pct ?? 0))}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[9.5px] font-mono tabular-nums text-muted-foreground">
+                      <span className="truncate">
+                        {temporalProgress?.currentLabel
+                          ? `${zh ? "正在读取" : "Reading"} ${temporalProgress.currentLabel}`
+                          : (zh ? "正在初始化流式任务…" : "Initializing stream…")}
+                      </span>
+                      <span className="shrink-0 ml-2">
+                        {temporalProgress?.etaMs && temporalProgress.etaMs > 0
+                          ? `${zh ? "剩余约" : "ETA"} ${(temporalProgress.etaMs / 1000).toFixed(0)}s`
+                          : ""}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </div>

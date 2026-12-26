@@ -366,3 +366,96 @@ def test_security_origin_and_crop_export_guards(server_ctx):
         nc_server._validate_safe_nc_path("\\\\.\\pipe\\test", must_exist=False)
     with pytest.raises(ValueError):
         nc_server._validate_safe_nc_path("C:\\tmp\\CON.nc", must_exist=False)
+
+
+def test_temporal_field_centered_trend_cache_and_async_job(server_ctx):
+    # Create 8 monthly single-step files (2020-01 .. 2020-08) with exact linear warming +0.5/yr (+5.0/decade)
+    paths = []
+    for m in range(1, 9):
+        p = server_ctx["tmp"] / f"trend_2020{m:02d}.nc"
+        ds = nc.Dataset(str(p), "w")
+        ds.createDimension("time", 1)
+        ds.createDimension("lat", 2)
+        ds.createDimension("lon", 3)
+        t = ds.createVariable("time", "f8", ("time",))
+        t.units = f"months since 2020-{m:02d}-01"
+        t[:] = [0.0]
+        la = ds.createVariable("lat", "f4", ("lat",))
+        la[:] = [-10.0, 10.0]
+        lo = ds.createVariable("lon", "f4", ("lon",))
+        lo[:] = [100.0, 120.0, 140.0]
+        v = ds.createVariable("sst", "f4", ("time", "lat", "lon"))
+        frac_yr = (m - 1) / 12.0
+        v[:] = np.full((1, 2, 3), 20.0 + 0.5 * frac_yr, dtype=np.float32)
+        ds.close()
+        paths.append(str(p))
+
+    st, _, raw = _post(server_ctx["port"], server_ctx["token"], "/api/nc/open_multi", {"paths": paths})
+    assert st == 200
+    sid = json.loads(raw)["sessionId"]
+
+    # Async job start -> poll -> result
+    st, _, raw = _post(
+        server_ctx["port"],
+        server_ctx["token"],
+        "/api/nc/temporal_field_start",
+        {"sessionId": sid, "variable": "sst", "mode": "trend"},
+    )
+    assert st == 200
+    job_id = json.loads(raw)["jobId"]
+
+    final_status = None
+    for _ in range(50):
+        st_p, _, raw_p = _post(
+            server_ctx["port"],
+            server_ctx["token"],
+            "/api/nc/temporal_field_status",
+            {"jobId": job_id},
+        )
+        assert st_p == 200
+        info = json.loads(raw_p)
+        if info["status"] == "done":
+            final_status = info
+            break
+    assert final_status is not None
+    assert final_status["pct"] == 100
+
+    st_r, hdrs, raw_r = _post(
+        server_ctx["port"],
+        server_ctx["token"],
+        "/api/nc/temporal_field_result",
+        {"jobId": job_id},
+    )
+    assert st_r == 200
+    meta = json.loads(hdrs["X-Meta"])
+    assert meta["cached"] is False
+    # Exact +0.5/yr -> +5.0/decade
+    assert meta["minVal"] == pytest.approx(5.0, abs=0.05)
+
+    # Repeat query should hit per-session LRU result cache instantaneously
+    st_2, hdrs_2, _ = _post(
+        server_ctx["port"],
+        server_ctx["token"],
+        "/api/nc/temporal_field",
+        {"sessionId": sid, "variable": "sst", "mode": "trend"},
+    )
+    assert st_2 == 200
+    meta_2 = json.loads(hdrs_2["X-Meta"])
+    assert meta_2["cached"] is True
+
+    # Anomaly reuses climatology cache on repeat target month
+    st_a1, _, _ = _post(
+        server_ctx["port"],
+        server_ctx["token"],
+        "/api/nc/temporal_field",
+        {"sessionId": sid, "variable": "sst", "mode": "anomaly", "targetTimeIdx": 0},
+    )
+    assert st_a1 == 200
+    st_a2, hdrs_a2, _ = _post(
+        server_ctx["port"],
+        server_ctx["token"],
+        "/api/nc/temporal_field",
+        {"sessionId": sid, "variable": "sst", "mode": "anomaly", "targetTimeIdx": 0},
+    )
+    assert st_a2 == 200
+    assert json.loads(hdrs_a2["X-Meta"])["cached"] is True
