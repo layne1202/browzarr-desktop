@@ -563,7 +563,7 @@ const GlobalOptions = () => {
                     {!isTimeVolume && (
                         <SwitchField id='interpolate-pixels' label={t.interpolatePixels} checked={interpPixels} onChange={setInterpPixels} />
                     )}
-                    {borderCompatible && (plotType === 'sphere' || plotType === 'flat') && (
+                    {borderCompatible && (plotType === 'sphere' || plotType === 'flat' || plotType === 'volume') && (
                         <>
                             <SwitchField
                                 id='smooth-seam-180'

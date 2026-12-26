@@ -102,7 +102,7 @@ export function uniformUpdater(){
         u.is360.value = is360Deg;
         const lonSpanRad = Math.abs((lonBounds[1] ?? Math.PI) - (lonBounds[0] ?? -Math.PI));
         const isGlobalLon = is360Deg || lonSpanRad >= (350 * Math.PI) / 180;
-        const allowSeamSmooth = (plotType === 'sphere' || plotType === 'flat') && isGlobalLon && textureArrayDepths[2] === 1;
+        const allowSeamSmooth = (plotType === 'sphere' || plotType === 'flat' || plotType === 'volume') && isGlobalLon && textureArrayDepths[2] === 1;
         u.smoothSeam180.value = allowSeamSmooth && smoothSeam180;
         u.smoothSeamHalfWidth.value = Math.max(0.5, Math.min(6.0, smoothSeamWidthDeg)) / 360.0;
         const volLayout = detectVolumeAxisLayout(dimNames[zIdx], dimUnits[zIdx]);

@@ -201,16 +201,15 @@ export const sampleSurfaceColor = (localCoord: any, textureIdx: any) => {
                 const lOk = isNanVal( sL ).not();
                 const rOk = isNanVal( sR ).not();
                 const tBlend = clamp( dSeam.div( halfW.mul( 2.0 ) ).add( 0.5 ), 0.0, 1.0 );
-                If( isNanVal( strength ).not(), () => {
-                    If( lOk.and( rOk ), () => {
-                        strength.assign( mix( sL, sR, tBlend ) );
-                    } ).Else( () => {
-                        If( lOk.and( tBlend.lessThanEqual( 0.5 ) ), () => {
-                            strength.assign( sL );
-                        } );
-                        If( rOk.and( tBlend.greaterThan( 0.5 ) ), () => {
-                            strength.assign( sR );
-                        } );
+                If( lOk.and( rOk ), () => {
+                    // Heal both value ridges and 1-cell NaN cracks along ±180° when both ocean flanks are valid
+                    strength.assign( mix( sL, sR, tBlend ) );
+                } ).ElseIf( isNanVal( strength ).not(), () => {
+                    If( lOk.and( tBlend.lessThanEqual( 0.5 ) ), () => {
+                        strength.assign( sL );
+                    } );
+                    If( rOk.and( tBlend.greaterThan( 0.5 ) ), () => {
+                        strength.assign( sR );
                     } );
                 } );
             } );

@@ -1,7 +1,7 @@
 import {
     abs,
     any,bool,cameraPosition,cameraWorldMatrix,clamp,Discard,EPSILON,float,floor,Fn,fract,If,
-    max,min,mod,modelWorldMatrixInverse,normalize,positionLocal,pow,select,varying,vec2,vec3,vec4
+    max,min,mix,mod,modelWorldMatrixInverse,normalize,positionLocal,pow,select,varying,vec2,vec3,vec4
 } from 'three/tsl';
 import * as h from './commonHelpers';
 import * as u from './uniforms';
@@ -128,6 +128,34 @@ export const sampleDepthInterp = (texCoord: any) => {
             });
         });
     });
+    If(u.smoothSeam180.and(u.dataShape.x.greaterThan(float(2.0))), () => {
+        const seamU = select(u.is360, float(0.5), float(0.0));
+        const halfW = u.smoothSeamHalfWidth;
+        const dSeam = fract(texCoord.x.sub(seamU).add(0.5)).sub(0.5);
+        If(abs(dSeam).lessThan(halfW), () => {
+            const uL = fract(seamU.sub(halfW).add(1.0));
+            const uR = fract(seamU.add(halfW));
+            const cL = vec3(uL, texCoord.y, texCoord.z);
+            const cR = vec3(uR, texCoord.y, texCoord.z);
+            const locL = h.getLocalCoord3D(cL);
+            const locR = h.getLocalCoord3D(cR);
+            const vL = h.sample1(locL.localCoord, locL.textureIdx).toVar('seamVL');
+            const vR = h.sample1(locR.localCoord, locR.textureIdx).toVar('seamVR');
+            // NaN-safe fill check: `lessThan` is false when fillValue is NaN, so `.not()` stays true
+            const lOk = h.isNanVal(vL).not().and(abs(vL.sub(u.fillValue)).lessThan(0.005).not());
+            const rOk = h.isNanVal(vR).not().and(abs(vR.sub(u.fillValue)).lessThan(0.005).not());
+            const tBlend = clamp(dSeam.div(halfW.mul(2.0)).add(0.5), 0.0, 1.0);
+            If(lOk.and(rOk), () => {
+                // Heal both value ridges and narrow NaN cracks right at ±180° when both ocean sides are valid
+                outVal.assign(mix(vL, vR, tBlend));
+                outNan.assign(bool(false));
+            }).ElseIf(outNan.not(), () => {
+                If(lOk.and(tBlend.lessThanEqual(0.5)), () => { outVal.assign(vL); });
+                If(rOk.and(tBlend.greaterThan(0.5)), () => { outVal.assign(vR); });
+            });
+        });
+    });
+
     return { val: outVal, isNan: outNan };
 };
 

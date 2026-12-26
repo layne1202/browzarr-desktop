@@ -28,7 +28,6 @@ export interface ProjectionPreset {
 export const QUICK_CENTRAL_LONS: { lon: number; labelZh: string; labelEn: string }[] = [
   { lon: -160, labelZh: "160°W", labelEn: "160°W" },
   { lon: 180, labelZh: "180°", labelEn: "180°" },
-  { lon: 130, labelZh: "130°E", labelEn: "130°E" },
   { lon: 160, labelZh: "160°E", labelEn: "160°E" },
   { lon: 0, labelZh: "0°", labelEn: "0°" },
 ];
