@@ -1,9 +1,9 @@
 /**
  * Scientific map projection presets verified to work with Browzarr's bundled proj4.
- * All global projections default to central meridian 160°E (Pacific-centered).
+ * All global projections default to central meridian 160°W (-160°, Pacific-centered).
  */
 
-export const DEFAULT_CENTRAL_LON = 130;
+export const DEFAULT_CENTRAL_LON = -160;
 export const DEFAULT_NATIVE_CRS = "+proj=longlat +datum=WGS84 +no_defs";
 
 export type ProjectionCategory = "global" | "polar";
@@ -26,12 +26,55 @@ export interface ProjectionPreset {
 }
 
 export const QUICK_CENTRAL_LONS: { lon: number; labelZh: string; labelEn: string }[] = [
-  { lon: 160, labelZh: "160°E", labelEn: "160°E" },
+  { lon: -160, labelZh: "160°W", labelEn: "160°W" },
   { lon: 180, labelZh: "180°", labelEn: "180°" },
-  { lon: -150, labelZh: "150°W", labelEn: "150°W" },
+  { lon: 130, labelZh: "130°E", labelEn: "130°E" },
+  { lon: 160, labelZh: "160°E", labelEn: "160°E" },
   { lon: 0, labelZh: "0°", labelEn: "0°" },
-  { lon: -60, labelZh: "60°W", labelEn: "60°W" },
 ];
+
+/**
+ * Returns fractional texture UV shift in [0, 1) so that a global lon grid
+ * with native center `nativeCenterDeg` (0 for [-180,180], 180 for [0,360])
+ * displays `centralLon` at the horizontal center (u = 0.5).
+ * Sampling uses `u_tex = fract(u_screen + shift)`.
+ * Returns 0 when the dataset does not span ~360°.
+ */
+export function computeVolumeLonShift(params: {
+  lonMinDeg: number;
+  lonMaxDeg: number;
+  is360Deg: boolean;
+  centralLon: number;
+}): number {
+  const { lonMinDeg, lonMaxDeg, is360Deg, centralLon } = params;
+  if (!Number.isFinite(lonMinDeg) || !Number.isFinite(lonMaxDeg) || !Number.isFinite(centralLon)) {
+    return 0;
+  }
+  const span = Math.abs(lonMaxDeg - lonMinDeg);
+  if (!is360Deg && span < 350) return 0;
+  const nativeCenterDeg = (lonMinDeg + lonMaxDeg) * 0.5;
+  const raw = (centralLon - nativeCenterDeg) / 360;
+  return ((raw % 1) + 1) % 1;
+}
+
+/**
+ * Maps a screen-space column index [0..nx-1] (shifted by `lonShift`) back to its
+ * raw storage column index [0..nx-1] matching GPU `fract(u + lonShift)`.
+ */
+export function shiftedColToRawCol(col: number, nx: number, lonShift: number): number {
+  if (nx <= 1 || !lonShift) return Math.max(0, Math.min(nx - 1, col));
+  const shiftCols = Math.round(lonShift * nx);
+  return ((col + shiftCols) % nx + nx) % nx;
+}
+
+/**
+ * Formats a longitude shifted to display screen fraction `frac` in [0, 1]
+ * centered at `centralLon`.
+ */
+export function screenFracToLon(frac: number, centralLon: number): number {
+  const raw = centralLon - 180 + frac * 360;
+  return (((raw + 180) % 360) + 360) % 360 - 180;
+}
 
 export const PROJECTION_PRESETS: ProjectionPreset[] = [
   {

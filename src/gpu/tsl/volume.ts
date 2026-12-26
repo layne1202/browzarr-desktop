@@ -43,7 +43,7 @@ const ddaTraverse: Traversal = (vOrigin, rayDir, bounds, comp) => {
         compositeAt(comp, pCenter, () => {
             const pHit = vOrigin.add(t.mul(rayDir)).toVar();
             const localPosContinuous = pHit.xy.sub(boxMin).div(u.volumeScale).toVar();
-            return h.reprojectMask(localPosContinuous.xy);
+            return h.reprojectMask(vec2(fract(localPosContinuous.x.add(u.volumeLonShift)), localPosContinuous.y));
         });
         If(tMax.x.lessThan(tMax.y).and(tMax.x.lessThan(tMax.z)), () => {
             t.assign(tMax.x);

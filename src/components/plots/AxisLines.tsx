@@ -266,7 +266,7 @@ const AXIS_CONSTANTS = {
 const CubeAxis = ({flipX, flipY, flipDown}: {flipX: boolean, flipY: boolean, flipDown: boolean}) =>{
   const {axisDimArrays, axisDimNames, axisDimUnits, dataShape, shape} = useGlobalStore(useShallow(s => s))
   const revY = useGlobalStore(useShallow(s => s.flipY))
-  const {xRange, yRange, zRange, plotType, timeScale, animProg, zSlice, ySlice, xSlice, coarsen} = usePlotStore(useShallow(s => s))
+  const {xRange, yRange, zRange, plotType, timeScale, animProg, zSlice, ySlice, xSlice, coarsen, centralLon, is360Deg} = usePlotStore(useShallow(s => s))
   const {hideAxis, hideAxisControls, exportAxisColor} = useImageExportStore(useShallow(s => s))
   const {xIdx, yIdx, zIdx} = useAxisIndices()
   const dimSlices = useMemo(()=> {
@@ -473,14 +473,19 @@ const CubeAxis = ({flipX, flipY, flipDown}: {flipX: boolean, flipY: boolean, fli
       {/* X Group */}
       <group position={[0, 0, flipX ? isPC ? zRange[0]*depthRatio*(globalScale)-tickLength/2 : (zRange[0]*timeRatio-tickLength)/2 : isPC ? zRange[1] * (globalScale) * depthRatio +tickLength/2 : (zRange[1]*timeRatio+tickLength)/2]} rotation={[flipDown ? flipX ? -Math.PI/2 : Math.PI/2 : 0, 0, 0]}> 
         <primitive key={'xLine'} object={xLine} />
-        {(buildNiceTicks(dimSlices[2], xResolution, axisDimUnits[xIdx]).length > 0
-          ? buildNiceTicks(dimSlices[2], xResolution, axisDimUnits[xIdx])
-          : Array.from({ length: xResolution }, (_, idx) => {
-              const f = xResolution > 1 ? idx / (xResolution - 1) : 0;
-              const val = dimSlices[2]?.[getFactor(f, true)] || 0;
-              return { frac: f, value: val, label: fmtAxisTick(val, axisDimUnits[xIdx]) };
-            })
-        ).filter((tk) => ((xRange[0] + 1) / 2) <= tk.frac + 0.001 && ((xRange[1] + 1) / 2) >= tk.frac - 0.001).map((tk, idx, arr) => (
+        {((() => {
+          const xArr = dimSlices[2];
+          const xSpan = xArr && xArr.length >= 2 ? Math.abs(Number(xArr[xArr.length - 1]) - Number(xArr[0])) : 0;
+          const isGlobalX = (is360Deg || xSpan >= 350) && (plotType === 'volume' || plotType === 'point-cloud');
+          if (isGlobalX) return buildCenteredLonTicks(centralLon, xResolution);
+          const nice = buildNiceTicks(xArr, xResolution, axisDimUnits[xIdx]);
+          if (nice.length > 0) return nice;
+          return Array.from({ length: xResolution }, (_, idx) => {
+            const f = xResolution > 1 ? idx / (xResolution - 1) : 0;
+            const val = xArr?.[getFactor(f, true)] || 0;
+            return { frac: f, value: val, label: fmtAxisTick(val, axisDimUnits[xIdx]) };
+          });
+        })()).filter((tk) => ((xRange[0] + 1) / 2) <= tk.frac + 0.001 && ((xRange[1] + 1) / 2) >= tk.frac - 0.001).map((tk, idx, arr) => (
           <group key={`xGroup_${idx}`} position={[isPC ? -globalScale + tk.frac * 2 * globalScale : -1 + tk.frac * 2, 0, 0]}>
             <TickMark geom={tickGeom} mat={lineMat} rotation={[0, flipX ? Math.PI : 0, 0]} />
             <CanvasText

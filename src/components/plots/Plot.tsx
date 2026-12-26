@@ -42,6 +42,7 @@ import { findAdjacentValidSlice, setSparseViewModeAsync } from '@/lib/sparseComp
 import { markRendererReady, safeInvalidate as invalidate } from '@/lib/safeInvalidate';
 
 import { DEFAULT_CENTRAL_LON, DEFAULT_NATIVE_CRS, PROJECTION_PRESETS, computeSphereFocus, lonLatToSphereDir } from '@/data/geo/projectionPresets';
+import { computeAdaptiveResetMetrics, lerpLogScale } from '@/lib/cameraTransitions';
 
 const SliceDragBadge = () => {
   const lbl = usePlotStore(s => s.sliceDragLabel);
@@ -352,6 +353,13 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     const nb = b.clone().normalize();
     const dot = Math.max(-1, Math.min(1, na.dot(nb)));
     if (dot > 0.9995) return na.lerp(nb, t).normalize();
+    // Antipodal guard: sweep smoothly horizontally (along equator) instead of wobbling over the pole
+    if (dot < -0.999) {
+      let axis = new THREE.Vector3(0, 1, 0).cross(na);
+      if (axis.lengthSq() < 1e-4) axis = new THREE.Vector3(1, 0, 0).cross(na);
+      axis.normalize();
+      return na.clone().applyAxisAngle(axis, Math.PI * t).normalize();
+    }
     const theta = Math.acos(dot);
     const sinTheta = Math.sin(theta);
     if (sinTheta < 1e-5) return na.lerp(nb, t).normalize();
@@ -366,14 +374,14 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
 
   // Frame-hitch-proof animation driver: absorbs shader-compile stalls completely
   // and keeps frame deltas silky <= 33.3ms so Sphere reveals never stutter or skip.
-  const runCameraTimeline = (duration: number, onFrame: (rawT: number) => void) => {
+  const runCameraTimeline = (duration: number, onFrame: (rawT: number) => void, skipWarmup = false) => {
     if (animCancelRef.current !== null) {
       cancelAnimationFrame(animCancelRef.current);
       animCancelRef.current = null;
     }
     let elapsed = 0;
     let lastTime = 0;
-    let warmupFrames = 3;
+    let warmupFrames = skipWarmup ? 0 : 3;
     const controls = orbitRef.current;
     const prevDamping = controls?.enableDamping ?? true;
     if (controls) controls.enableDamping = false;
@@ -393,12 +401,18 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
       }
       const rawDt = lastTime > 0 ? Math.max(0, time - lastTime) : 16.67;
       lastTime = time;
-      // If a one-off GPU shader compile stall froze a frame (>120ms), absorb it without advancing timeline
-      if (rawDt > 120) {
-        animCancelRef.current = requestAnimationFrame(step);
-        return;
+      if (skipWarmup) {
+        // In-place Reset (shaders already compiled): track real wall-clock elapsed time
+        // so the glide ALWAYS completes on schedule even on heavy grids / lower FPS.
+        elapsed = Math.min(duration, elapsed + Math.min(rawDt, 250));
+      } else {
+        // First-mount reveal: absorb one-off GPU shader-compile stalls (>120ms)
+        if (rawDt > 120) {
+          animCancelRef.current = requestAnimationFrame(step);
+          return;
+        }
+        elapsed = Math.min(duration, elapsed + Math.min(rawDt, 33.34));
       }
-      elapsed = Math.min(duration, elapsed + Math.min(rawDt, 33.34));
       const rawT = duration > 0 ? elapsed / duration : 1;
       onFrame(rawT);
       if (rawT < 1) {
@@ -589,7 +603,105 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     });
   };
 
-  // Reset Camera Position and Target (full luxury reveal matching active view)
+  // Adaptive, seamless Reset transition: always starts from the EXACT live camera pose
+  // (angle, zoom/distance, target, up, sphere frustum pan) and glides smoothly to default
+  // with zero cut, duration proportional to actual delta, and log-space zoom interpolation.
+  const startAdaptiveResetAnim = () => {
+    const controls = orbitRef.current;
+    const cam = cameraRef.current ?? controls?.object;
+    if (!controls || !cam) return;
+
+    const isSphere = plotType === 'sphere' && !isFlat;
+    const isFlatView = plotType === 'flat' || isFlat;
+    const startTarget = controls.target.clone();
+    const endTarget = new THREE.Vector3(0, 0, 0);
+    const startOffset = cam.position.clone().sub(startTarget);
+    const startDist = Math.max(startOffset.length(), 1e-4);
+    const startDir = startOffset.divideScalar(startDist);
+    const startUp = cam.up.lengthSq() > 1e-8 ? cam.up.clone().normalize() : new THREE.Vector3(0, 1, 0);
+    const endUp = new THREE.Vector3(0, 1, 0);
+
+    let endDir: THREE.Vector3;
+    let endDistNow: number;
+    let endZoomNow: number;
+
+    if (isSphere) {
+      const focus = computeSphereFocus({
+        borderCompatible,
+        lonExtent,
+        latExtent,
+        defaultCentralLon: centralLon,
+        fullGlobeDist: computeSphereDistance(size.height),
+      });
+      const [dx, dy, dz] = lonLatToSphereDir(focus.centerLon, focus.centerLat);
+      endDir = new THREE.Vector3(dx, dy, dz).normalize();
+      endDistNow = useOrtho ? 10 : focus.perspDist;
+      endZoomNow = computeSphereOrthoZoom(size.height) * focus.orthoZoomMult;
+    } else if (isFlatView) {
+      endDir = new THREE.Vector3(0, 0, 1);
+      endDistNow = useOrtho ? 10 : getTargetPerspDistance();
+      endZoomNow = getTargetOrthoZoom();
+    } else {
+      endDir = new THREE.Vector3(-1, 0.72, 1).normalize();
+      endDistNow = useOrtho ? 10 : computeVolumeDistance();
+      endZoomNow = getTargetOrthoZoom();
+    }
+
+    const startPanX = isSphere ? spherePanRef.current.x : 0;
+    const startPanY = isSphere ? spherePanRef.current.y : 0;
+    const startZoom = useOrtho
+      ? Math.max(1e-4, (cam as THREE.OrthographicCamera).zoom ?? endZoomNow)
+      : endZoomNow;
+
+    const dot = Math.max(-1, Math.min(1, startDir.dot(endDir)));
+    const angleRad = Math.acos(dot);
+    const panNorm = isSphere
+      ? Math.hypot(startPanX / Math.max(size.width, 1), startPanY / Math.max(size.height, 1)) * 2.5
+      : startTarget.distanceTo(endTarget) / Math.max(isFlatView ? 1.0 : 2.0, 0.5);
+
+    const metrics = computeAdaptiveResetMetrics({
+      angleRad,
+      startScale: useOrtho ? startZoom : startDist,
+      endScale: useOrtho ? endZoomNow : endDistNow,
+      panNorm,
+      isSphere,
+    });
+
+    runCameraTimeline(metrics.durationMs, (rawT) => {
+      const t = easeCinema(rawT);
+      const tScale = easeSilkOut(rawT);
+      const dir = slerpDir(startDir, endDir, t);
+      const breath = metrics.arcBreath > 0 ? Math.sin(Math.PI * rawT) * metrics.arcBreath : 0;
+
+      const curTarget = startTarget.clone().lerp(endTarget, t);
+      if (useOrtho) {
+        const zBase = lerpLogScale(startZoom, endZoomNow, tScale);
+        (cam as THREE.OrthographicCamera).zoom = zBase / (1 + breath);
+        cam.position.copy(curTarget).add(dir.multiplyScalar(10));
+        (cam as THREE.OrthographicCamera).updateProjectionMatrix();
+      } else {
+        const dBase = lerpLogScale(startDist, endDistNow, tScale);
+        cam.position.copy(curTarget).add(dir.multiplyScalar(dBase * (1 + breath)));
+      }
+
+      controls.target.copy(curTarget);
+      cam.up.lerpVectors(startUp, endUp, t);
+      if (cam.up.lengthSq() < 1e-8) cam.up.set(0, 1, 0);
+      else cam.up.normalize();
+
+      if (isSphere) {
+        const px = THREE.MathUtils.lerp(startPanX, 0, tScale);
+        const py = THREE.MathUtils.lerp(startPanY, 0, tScale);
+        spherePanRef.current = { x: px, y: py };
+        applySpherePan(cam, px, py);
+      }
+
+      controls.update();
+      invalidate();
+    }, true);
+  };
+
+  // Reset Camera Position and Target (adaptive seamless glide from ACTUAL current pose)
   // Note: intentionally keyed ONLY on resetCamera so dataset isFlat transitions never cancel reveal anims!
   useEffect(()=>{
     if (!hasMounted.current){
@@ -598,13 +710,7 @@ const Orbiter = ({isFlat} : {isFlat  : boolean}) =>{
     }
     if (overRideCamera && !useGlobalStore.getState().plotOn) return;
     usePlotStore.setState({ overRideCamera: false });
-    if (plotType === 'flat' || isFlat) {
-      startFlatRevealAnim(1400);
-    } else if (plotType === 'sphere') {
-      startSphereRevealAnim(centralLon);
-    } else {
-      startVolumeRevealAnim(1900);
-    }
+    startAdaptiveResetAnim();
   }, [resetCamera]);
 
   // Quick-view preset animation (Volume Top/Front/Side/Bottom/Back/Iso & AxisBars)
@@ -996,11 +1102,13 @@ const Plot = () => {
         if (isGlobalGeo) {
           const preset = PROJECTION_PRESETS.find((p) => p.id === prefId) ?? PROJECTION_PRESETS.find((p) => p.id === 'eqc');
           if (preset) {
+            const lon0 = Number.isFinite(ps.centralLon) ? ps.centralLon : DEFAULT_CENTRAL_LON;
             usePlotStore.setState({
               nativeCRS: DEFAULT_NATIVE_CRS,
-              destCRS: preset.buildProj(DEFAULT_CENTRAL_LON),
+              destCRS: preset.buildProj(lon0),
             });
-            requestAnimationFrame(() => reproject(540));
+            reproject(540);
+            invalidate();
           }
         }
       }

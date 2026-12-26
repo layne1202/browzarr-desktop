@@ -14,11 +14,11 @@ import { useIsMobile } from '@/hooks'
 import { epsgToProj } from '@/data/geo/epsgToProj'
 import { useT, useLanguageStore } from '@/lib/i18n'
 import {
-    DEFAULT_CENTRAL_LON,
     DEFAULT_NATIVE_CRS,
     PROJECTION_PRESETS,
     detectPresetId,
 } from '@/data/geo/projectionPresets'
+import { CentralMeridianControl } from '@/components/elements/CentralMeridianControl'
 
 const crsClass = 'text-[var(--chart-2)]'
 
@@ -65,8 +65,9 @@ export const Reprojection = () => {
         const preset = PROJECTION_PRESETS.find((p) => p.id === presetId)
         if (!preset) return
         ensureNativeCRS()
-        const projStr = preset.buildProj(DEFAULT_CENTRAL_LON)
-        usePlotStore.setState({ destCRS: projStr, centralLon: DEFAULT_CENTRAL_LON, preferredFlatPreset: presetId })
+        const lon0 = usePlotStore.getState().centralLon
+        const projStr = preset.buildProj(lon0)
+        usePlotStore.setState({ destCRS: projStr, preferredFlatPreset: presetId })
         runReprojectWithFeedback(repRes)
     }
 
@@ -139,6 +140,9 @@ export const Reprojection = () => {
                                 {zh ? '恢复等经纬' : 'Native'}
                             </Button>
                         </div>
+
+                        {/* Central Meridian quick-picks + custom degree input (shared across all views) */}
+                        <CentralMeridianControl repRes={repRes} />
 
                         {/* Global Presets */}
                         <div className="space-y-1">

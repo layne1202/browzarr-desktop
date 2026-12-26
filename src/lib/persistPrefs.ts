@@ -5,9 +5,10 @@ import { DEFAULT_CENTRAL_LON } from "@/data/geo/projectionPresets";
 import { useGlobalStore } from "@/stores/GlobalStore";
 import { usePlotStore } from "@/stores/PlotStore";
 import { useLanguageStore, type Language } from "@/lib/i18n";
+import { resolveMigratedNanColor } from "@/lib/cameraTransitions";
 
 const PREFS_KEY = "browzarr-viz-prefs-v2";
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 export type PersistedPrefs = {
   schemaVersion?: number;
@@ -109,7 +110,7 @@ function buildPayload(): PersistedPrefs {
 
   return {
     schemaVersion: SCHEMA_VERSION,
-    centralLonVer: 5,
+    centralLonVer: 6,
     seamSmoothVer: 2,
     bordersDefaultOnVer: 2,
     ui: {
@@ -225,8 +226,13 @@ function applySavedPrefs(saved: PersistedPrefs) {
         // Always open on the clean orthographic globe centered at 130°E
         plotType: "sphere",
         useOrtho: true,
-        centralLon: DEFAULT_CENTRAL_LON,
-        ...(isHexColor(sp.nanColor) ? { nanColor: sp.nanColor } : {}),
+        // Schema v6 migrates default centralLon once to 160°W (-160); preserves user edits afterwards
+        centralLon:
+          saved.centralLonVer !== 6
+            ? DEFAULT_CENTRAL_LON
+            : clampNum(sp.centralLon, -180, 180, DEFAULT_CENTRAL_LON),
+        // Schema v5 updates default nanColor from #d8dce2 to #EBEAEA (preserves custom user colors)
+        nanColor: resolveMigratedNanColor(sp.nanColor, schemaVer),
         ...(typeof sp.nanTransparency === "number" ? { nanTransparency: clampNum(sp.nanTransparency, 0, 1, 0) } : {}),
         showBorders: saved.bordersDefaultOnVer !== 2 ? false : Boolean(sp.showBorders),
         showCoastlines: saved.bordersDefaultOnVer !== 2 ? true : (typeof sp.showCoastlines === "boolean" ? sp.showCoastlines : true),

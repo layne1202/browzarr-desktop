@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu';
 import { useShallow } from 'zustand/shallow';
 import { sampleCRS } from '@/gpu/textures/ProjectionUtils';
 import { createBorderMaterial } from '@/gpu/tsl/borders';
+import { computeVolumeLonShift } from '@/data/geo/projectionPresets';
 
 function appendSegmentPairs(
     out: number[],
@@ -59,7 +60,8 @@ function Reproject(
     [x, y]: [number, number],
     xBounds: [number, number],
     yBounds: [number, number],
-    proj: Converter | undefined
+    proj: Converter | undefined,
+    lonShift = 0
 ) {
     const { remapTexture, remapBorders, flipY } = useGlobalStore.getState();
     let [newX, newY] = [x, y];
@@ -75,6 +77,9 @@ function Reproject(
         // ySpace inside createIrregularUV is always ascending [yMin..yMax];
         // DataCube flips vertically via group scale.y=-1 when flipY=true.
         newY = flipY ? 1 - newV.y : newV.y;
+    }
+    if (lonShift && !remapTexture) {
+        newX = ((newX - lonShift) % 1 + 1) % 1;
     }
     newX -= 0.5;
     newX *= 2;
@@ -98,11 +103,13 @@ function wrapLon(lon: number, bounds: [number, number], bypass?: boolean) {
 }
 
 function useGeoProjectionHelper() {
-    const { plotType, nativeCRS, destCRS } = usePlotStore(
+    const { plotType, nativeCRS, destCRS, centralLon, is360Deg } = usePlotStore(
         useShallow((s) => ({
             plotType: s.plotType,
             nativeCRS: s.nativeCRS,
             destCRS: s.destCRS,
+            centralLon: s.centralLon,
+            is360Deg: s.is360Deg,
         }))
     );
     const { remapTexture, remapBorders, flipY } = useGlobalStore(
@@ -145,7 +152,17 @@ function useGeoProjectionHelper() {
         }
     }, [nativeCRS, destCRS]);
 
-    return { spherize, xBounds, yBounds, remapTexture, remapBorders, flipY, proj };
+    const lonShift = useMemo(() => {
+        if (remapTexture || (plotType !== 'volume' && plotType !== 'point-cloud')) return 0;
+        return computeVolumeLonShift({
+            lonMinDeg: xBounds[0],
+            lonMaxDeg: xBounds[1],
+            is360Deg,
+            centralLon,
+        });
+    }, [remapTexture, plotType, xBounds, is360Deg, centralLon]);
+
+    return { spherize, xBounds, yBounds, remapTexture, remapBorders, flipY, proj, lonShift };
 }
 
 function Borders({
@@ -159,7 +176,7 @@ function Borders({
     zOffset?: number;
     colorHex?: string;
 }) {
-    const { spherize, xBounds, yBounds, remapTexture, remapBorders, flipY, proj } =
+    const { spherize, xBounds, yBounds, remapTexture, remapBorders, flipY, proj, lonShift } =
         useGeoProjectionHelper();
     const lineShaderMat = useMemo(() => createBorderMaterial(colorHex), [colorHex]);
 
@@ -174,7 +191,8 @@ function Borders({
                 [wrapLon(lon, xBounds, Boolean(remapTexture)), lat],
                 xBounds,
                 yBounds,
-                proj
+                proj,
+                lonShift
             );
             return new THREE.Vector3(x, y, z + zOffset);
         };
@@ -204,7 +222,7 @@ function Borders({
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
         return geometry;
-    }, [features, spherize, radius, zOffset, xBounds, remapTexture, remapBorders, flipY, yBounds, proj]);
+    }, [features, spherize, radius, zOffset, xBounds, remapTexture, remapBorders, flipY, yBounds, proj, lonShift]);
 
     const lineSegments = useMemo(
         () => new THREE.LineSegments(mergedGeometry, lineShaderMat),
@@ -218,7 +236,7 @@ function Borders({
 
 /** True filled vector Polygon layer for global lakes (Natural Earth 1:50m lakes). */
 function LakePolygons({ features }: { features: any[] }) {
-    const { spherize, xBounds, yBounds, remapTexture, remapBorders, flipY, proj } =
+    const { spherize, xBounds, yBounds, remapTexture, remapBorders, flipY, proj, lonShift } =
         useGeoProjectionHelper();
 
     const { fillGeo, fillMat } = useMemo(() => {
@@ -231,7 +249,8 @@ function LakePolygons({ features }: { features: any[] }) {
                 [wrapLon(lon, xBounds, Boolean(remapTexture)), lat],
                 xBounds,
                 yBounds,
-                proj
+                proj,
+                lonShift
             );
             return [x, y, z + 0.0007];
         };
@@ -240,16 +259,20 @@ function LakePolygons({ features }: { features: any[] }) {
         const addPolygon = (rings: [number, number][][]) => {
             if (!rings?.length || !rings[0] || rings[0].length < 4) return;
             const outerRaw = rings[0];
-            // Skip polygons that wrap around the map seam in flat mode
-            const refLon = outerRaw[0][0];
-            let crossesSeam = false;
-            for (let i = 1; i < outerRaw.length; i++) {
-                if (Math.abs(outerRaw[i][0] - refLon) > 180) {
-                    crossesSeam = true;
-                    break;
+            // Skip polygons that wrap around the active map seam in flat/volume mode
+            if (!spherize) {
+                let prevX: number | null = null;
+                let crossesSeam = false;
+                for (let i = 0; i < outerRaw.length; i++) {
+                    const [px] = toXYZ(outerRaw[i][0], outerRaw[i][1]);
+                    if (prevX !== null && Math.abs(px - prevX) > 1.0) {
+                        crossesSeam = true;
+                        break;
+                    }
+                    prevX = px;
                 }
+                if (crossesSeam) return;
             }
-            if (crossesSeam && !spherize) return;
 
             const outer2D = outerRaw.slice(0, -1).map((p) => new THREE.Vector2(p[0], p[1]));
             const holes2D: THREE.Vector2[][] = [];

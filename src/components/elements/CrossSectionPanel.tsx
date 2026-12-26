@@ -35,6 +35,7 @@ import { beautifyScientificText, computeNiceLinearTicks } from "@/lib/figureExpo
 import { applyUnitConversion, formatConvertedUnit } from "@/lib/unitConversion";
 import { normalizeTempToC, sigmaTheta } from "@/lib/seawater";
 import { showToast } from "@/lib/toast";
+import { computeVolumeLonShift, shiftedColToRawCol } from "@/data/geo/projectionPresets";
 
 const DEPTH_NAME_RE = /^(depth|dep|lev|level|z|plev|pres|pressure|altitude|alt|sigma|eta|s_rho)$/i;
 const DEPTH_UNIT_RE = /^(m|meters?|metres?|km|dbar|decibar|hpa|pa|mbar)$/i;
@@ -179,6 +180,7 @@ export const CrossSectionPanel = () => {
     cScale,
     cOffset,
     is360Deg,
+    centralLon,
     transectMode,
     transectPoints,
     depthInterpMode,
@@ -207,6 +209,7 @@ export const CrossSectionPanel = () => {
       cScale: s.cScale,
       cOffset: s.cOffset,
       is360Deg: s.is360Deg,
+      centralLon: s.centralLon,
       transectMode: s.transectMode,
       transectPoints: s.transectPoints,
       depthInterpMode: s.depthInterpMode,
@@ -299,6 +302,16 @@ export const CrossSectionPanel = () => {
     return { tName, sName };
   }, [variables]);
 
+  const lonShift = useMemo(() => {
+    if (isFlat || !xArray || xArray.length < 2) return 0;
+    return computeVolumeLonShift({
+      lonMinDeg: Number(xArray[0]),
+      lonMaxDeg: Number(xArray[xArray.length - 1]),
+      is360Deg,
+      centralLon,
+    });
+  }, [isFlat, xArray, is360Deg, centralLon]);
+
   // Fetch matching 2D slice of companion T/S on demand for σ₀ isopycnals & MLD line
   // Supports 3D [depth, lat, lon] and 4D [time, depth, lat, lon], plus flips lat order to match flipY
   useEffect(() => {
@@ -327,7 +340,7 @@ export const CrossSectionPanel = () => {
     if (nz < 2 || dataShape.length < 3) return;
     const sliceIdx =
       crossSectionAxis === "x"
-        ? Math.max(0, Math.min(nx - 1, Math.round(sliceXPos * (nx - 1))))
+        ? shiftedColToRawCol(Math.max(0, Math.min(nx - 1, Math.round(sliceXPos * (nx - 1)))), nx, lonShift)
         : Math.max(0, Math.min(ny - 1, Math.round(sliceYPos * (ny - 1))));
     let cancelled = false;
     (async () => {
@@ -384,7 +397,9 @@ export const CrossSectionPanel = () => {
         for (let r = 0; r < rows; r++) {
           const dstOff = r * cols;
           for (let c = 0; c < cols; c++) {
-            const rawC = crossSectionAxis === "x" && flipY ? (cols - 1 - c) : c;
+            const rawC = crossSectionAxis === "x"
+              ? (flipY ? (cols - 1 - c) : c)
+              : shiftedColToRawCol(c, cols, lonShift);
             const srcIdx = dstOff + rawC;
             const tc = normalizeTempToC(Number(tArr[srcIdx]), tUnit);
             const sv = Number(sArr[srcIdx]);
@@ -423,7 +438,7 @@ export const CrossSectionPanel = () => {
       }
     })();
     return () => { cancelled = true; };
-  }, [showSigma0, showMldLine, showCrossSection, crossSectionAxis, sliceXPos, sliceYPos, companionTS, dataShape, dimNames, dimUnits, zIdx, ndSlices, axisMapping, flipY, silentReFetchNonce]);
+  }, [showSigma0, showMldLine, showCrossSection, crossSectionAxis, sliceXPos, sliceYPos, companionTS, dataShape, dimNames, dimUnits, zIdx, ndSlices, axisMapping, flipY, silentReFetchNonce, lonShift]);
   const [contourMode, setContourMode] = useState<"auto" | "step" | "values">("auto");
   const [contourCount, setContourCount] = useState<number>(8);
   const [contourRangeSrc, setContourRangeSrc] = useState<"slice" | "colorbar">("slice");
@@ -465,7 +480,15 @@ export const CrossSectionPanel = () => {
 
   // Always align coordinate arrays to the ACTIVE dataShape [nz, ny, nx] so coarsened or cropped grids
   // show full true lon/lat/depth coordinates and match the 3D slice frame position 1:1.
-  const alignedX = useMemo(() => alignAxisToCount(xArray, nx), [xArray, nx]);
+  const alignedXRaw = useMemo(() => alignAxisToCount(xArray, nx), [xArray, nx]);
+  const alignedX = useMemo(() => {
+    if (!alignedXRaw || !lonShift || alignedXRaw.length < 2) return alignedXRaw;
+    const out: number[] = new Array(alignedXRaw.length);
+    for (let i = 0; i < alignedXRaw.length; i++) {
+      out[i] = alignedXRaw[shiftedColToRawCol(i, alignedXRaw.length, lonShift)];
+    }
+    return out;
+  }, [alignedXRaw, lonShift]);
   const alignedY = useMemo(() => alignAxisToCount(yArray, ny), [yArray, ny]);
   const alignedZ = useMemo(() => alignAxisToCount(zArray, nz), [zArray, nz]);
   const alignedRawY = useMemo(
@@ -574,7 +597,7 @@ export const CrossSectionPanel = () => {
 
     if (crossSectionAxis === "transect") {
       if (!transectPath) return null;
-      const values = sampleTransect3D(raw, effNz, ny, nx, alignedX ?? [], rawYArray ?? [], transectPath, sf, is360Deg);
+      const values = sampleTransect3D(raw, effNz, ny, nx, alignedXRaw ?? [], rawYArray ?? [], transectPath, sf, is360Deg);
       for (let i = 0; i < values.length; i++) values[i] = conv(values[i]);
       return { values, rows: effNz, cols: transectPath.length, minV, maxV, rangeV, path: transectPath };
     }
@@ -590,7 +613,8 @@ export const CrossSectionPanel = () => {
         const dstOff = r * cols;
         const srcOff = zOff + rawR * nx;
         for (let c = 0; c < cols; c++) {
-          const v = raw[srcOff + c];
+          const rawLonC = shiftedColToRawCol(c, nx, lonShift);
+          const v = raw[srcOff + rawLonC];
           values[dstOff + c] = Number.isFinite(v) ? conv(v * sf) : NaN;
         }
       }
@@ -600,13 +624,16 @@ export const CrossSectionPanel = () => {
     const cols = crossSectionAxis === "y" ? nx : ny;
     const rows = effNz;
     const values = new Float32Array(rows * cols);
-    // Match DataCube.tsx sliceYPos directly to raw storage row index
+    // Match DataCube.tsx sliceYPos directly to raw storage row index and sliceXPos via lonShift
     const rawSliceY = sliceIndex;
+    const rawSliceX = shiftedColToRawCol(sliceIndex, nx, lonShift);
     for (let z = 0; z < effNz; z++) {
       const zOff = z * sliceStride;
       for (let c = 0; c < cols; c++) {
-        const rawC = crossSectionAxis === "x" && flipY ? (ny - 1 - c) : c;
-        const idx = crossSectionAxis === "y" ? zOff + rawSliceY * nx + c : zOff + rawC * nx + sliceIndex;
+        const rawC = crossSectionAxis === "x"
+          ? (flipY ? (ny - 1 - c) : c)
+          : shiftedColToRawCol(c, nx, lonShift);
+        const idx = crossSectionAxis === "y" ? zOff + rawSliceY * nx + rawC : zOff + rawC * nx + rawSliceX;
         const v = raw[idx];
         values[z * cols + c] = Number.isFinite(v) ? conv(v * sf) : NaN;
       }
@@ -614,7 +641,7 @@ export const CrossSectionPanel = () => {
     return { values, rows, cols, minV, maxV, rangeV, path: null };
   }, [
     showCrossSection, is3D, analysisMode, analysisArray, crossSectionAxis,
-    sliceIndex, nx, ny, nz, flipY, scalingFactors, valueScales, transectPath, alignedX, rawYArray, is360Deg, unitConversion, mainTextures, silentReFetchNonce,
+    sliceIndex, nx, ny, nz, flipY, scalingFactors, valueScales, transectPath, alignedXRaw, rawYArray, is360Deg, unitConversion, mainTextures, silentReFetchNonce, lonShift,
   ]);
 
   // Logical canvas coordinates (kept crisp at DPR)

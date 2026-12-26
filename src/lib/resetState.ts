@@ -160,7 +160,8 @@ export function performFullReset(): void {
           resetProjection();
         } else {
           const preset = PROJECTION_PRESETS.find((pr) => pr.id === prefId) ?? PROJECTION_PRESETS.find((pr) => pr.id === "eqc");
-          const projStr = preset ? preset.buildProj(DEFAULT_CENTRAL_LON) : `+proj=eqc +lon_0=${DEFAULT_CENTRAL_LON} +datum=WGS84 +units=m +no_defs`;
+          const lon0 = Number.isFinite(plot.centralLon) ? plot.centralLon : DEFAULT_CENTRAL_LON;
+          const projStr = preset ? preset.buildProj(lon0) : `+proj=eqc +lon_0=${lon0} +datum=WGS84 +units=m +no_defs`;
           usePlotStore.setState({
             nativeCRS: DEFAULT_NATIVE_CRS,
             destCRS: projStr,
@@ -222,7 +223,7 @@ export function prepareCleanToolMode(target: ToolModeTarget): void {
     // Reset clutter & smoothly re-center view before entering 1D series / profile picking
     baseCleanup.showBorders = false;
     baseCleanup.showCoastlines = true;
-    baseCleanup.centralLon = DEFAULT_CENTRAL_LON;
+    baseCleanup.centralLon = plot.centralLon;
     baseCleanup.resetCamera = !plot.resetCamera;
     baseCleanup.transectPoints = [];
   } else if (target === "section") {

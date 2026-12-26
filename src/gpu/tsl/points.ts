@@ -25,7 +25,7 @@ export function createPointMaterial(bivariate: boolean){
 	const texCoord = Fn(() => {
 		const norm = vec3(voxel).div(vec3(width.sub(1), height.sub(1), depth.sub(1))).toVar()
 		const xy = h.reprojectUV(norm.xy)
-		return vec3(xy, fract(norm.z.sub(u.animateProg)));
+		return vec3(fract(xy.x.sub(u.volumeLonShift)), xy.y, fract(norm.z.sub(u.animateProg)));
 	})()
     const positon = Fn(()=>{
         const px = texCoord.x.sub(0.5).mul(2)

@@ -132,9 +132,9 @@ describe("CF Time Units (months since / years since)", () => {
 });
 
 describe("ocean basin mask & GPU texture", () => {
-  it("keeps global basin focus at default 130°E", () => {
+  it("keeps global basin focus at default 160°W (-160°)", () => {
     const global = OCEAN_BASINS.find((b) => b.id === 0);
-    expect(global?.centerLon).toBe(130);
+    expect(global?.centerLon).toBe(-160);
   });
 
   it("builds a 360x180 NearestFilter R8 GPU basin mask texture encoding id*32", () => {

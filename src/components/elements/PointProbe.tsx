@@ -95,7 +95,7 @@ export const PointProbe = () => {
   return (
     <div
       className={`fixed bottom-[68px] left-3 lg:bottom-[58px] lg:left-[136px] z-[64] flex items-center gap-2 rounded-full border border-border/65 bg-popover/85 backdrop-blur-2xl px-3 py-1 text-[11px] text-popover-foreground shadow-xl select-none transition-all duration-200 whitespace-nowrap overflow-hidden ${
-        layerBarVisible ? "max-w-[calc(100vw-24px)] xl:max-w-[calc(50vw-320px)]" : "max-w-[calc(100vw-24px)]"
+        layerBarVisible ? "max-w-[calc(100vw-24px)] lg:max-w-[calc(50vw-355px)]" : "max-w-[calc(100vw-24px)]"
       }`}
       onClick={(e) => e.stopPropagation()}
     >
@@ -116,7 +116,7 @@ export const PointProbe = () => {
         </>
       )}
       <span className="h-3 w-px bg-border/80" />
-      <span className={`font-mono font-semibold tabular-nums ${valValid ? "text-foreground" : "text-muted-foreground italic"}`}>
+      <span className={`font-mono font-semibold tabular-nums truncate min-w-0 ${valValid ? "text-foreground" : "text-muted-foreground italic"}`}>
         {valStr}
       </span>
       <button

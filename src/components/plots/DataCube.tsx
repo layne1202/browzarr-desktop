@@ -16,6 +16,7 @@ import { useThree } from '@react-three/fiber';
 import { safeInvalidate as invalidate } from '@/lib/safeInvalidate';
 import { useAxisIndices, useDimAxis } from '@/hooks';
 import { detectVolumeAxisLayout, shouldFlipDepthZ } from '@/lib/axisOrientation';
+import { formatLonLabel, screenFracToLon } from '@/data/geo/projectionPresets';
 
 const SliceOutline = ({ width, height, color }: { width: number; height: number; color: string }) => {
 	const geo = useMemo(() => {
@@ -83,8 +84,8 @@ const OrthoSlicePlane = ({
 	flipDepthZ: boolean;
 	isDepthLayout: boolean;
 }) => {
-	const { interpPixels, colorScale, setSliceXPos, setSliceYPos, setSliceZPos, setSliceDragLabel } = usePlotStore(useShallow(s => ({
-		interpPixels: s.interpPixels, colorScale: s.colorScale,
+	const { interpPixels, colorScale, centralLon, is360Deg, setSliceXPos, setSliceYPos, setSliceZPos, setSliceDragLabel } = usePlotStore(useShallow(s => ({
+		interpPixels: s.interpPixels, colorScale: s.colorScale, centralLon: s.centralLon, is360Deg: s.is360Deg,
 		setSliceXPos: s.setSliceXPos, setSliceYPos: s.setSliceYPos, setSliceZPos: s.setSliceZPos, setSliceDragLabel: s.setSliceDragLabel,
 	})));
 	const { xArray, yArray, zArray } = useDimAxis();
@@ -137,6 +138,12 @@ const OrthoSlicePlane = ({
 		const formatBadge = (p: number) => {
 			const arr = axis === 'x' ? xArray : axis === 'y' ? yArray : zArray;
 			const nm = axis === 'x' ? dimNames[xIdx] : axis === 'y' ? dimNames[yIdx] : dimNames[zIdx];
+			if (axis === 'x' && arr && arr.length >= 2) {
+				const span = Math.abs(Number(arr[arr.length - 1]) - Number(arr[0]));
+				if (is360Deg || span >= 350) {
+					return `${nm ?? 'lon'}: ${formatLonLabel(screenFracToLon(p, centralLon))}`;
+				}
+			}
 			const idx = arr && arr.length > 0 ? Math.max(0, Math.min(arr.length - 1, Math.round(p * (arr.length - 1)))) : 0;
 			const val = arr?.[idx];
 			return `${nm ?? axis.toUpperCase()}: ${Number.isFinite(val) ? Number(val).toFixed(1) : idx}`;

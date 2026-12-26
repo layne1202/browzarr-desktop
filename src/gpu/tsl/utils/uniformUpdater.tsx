@@ -13,6 +13,7 @@ import { useCSSVariable } from '@/components/ui'
 import * as u from '@/gpu/tsl/utils/uniforms'
 import { useValueScales, useAxisIndices, useDimAxis } from '@/hooks'
 import { detectVolumeAxisLayout, shouldFlipDepthZ } from '@/lib/axisOrientation'
+import { computeVolumeLonShift } from '@/data/geo/projectionPresets'
 
 export function uniformUpdater(){
     const {cScale, cOffset, animProg, nanTransparency, volumeNanVisible, depthInterpMode, selectedBasinId, nanColor, fillValue, maskValue, valueRange, 
@@ -107,8 +108,17 @@ export function uniformUpdater(){
         const volLayout = detectVolumeAxisLayout(dimNames[zIdx], dimUnits[zIdx]);
         const isDepthVol = plotType === 'volume' && volLayout === 'depth';
         u.flipDepthZ.value = isDepthVol && shouldFlipDepthZ(volLayout, zArray);
-        // Keep Volume longitude centered on original upstream native axis (no lon shift override)
-        u.volumeLonShift.value = 0.0;
+        const lonSpanDeg = (lonSpanRad * 180) / Math.PI;
+        const isVolLike = plotType === 'volume' || plotType === 'point-cloud';
+        u.volumeLonShift.value =
+            isVolLike && isGlobalLon
+                ? computeVolumeLonShift({
+                    lonMinDeg: (lonBounds[0] * 180) / Math.PI,
+                    lonMaxDeg: (lonBounds[1] * 180) / Math.PI,
+                    is360Deg,
+                    centralLon,
+                })
+                : 0.0;
         u.depthInterpMode.value = isDepthVol
             ? (depthInterpMode === 'pchip' ? 2 : depthInterpMode === 'linear' ? 1 : 0)
             : 0;
@@ -147,7 +157,7 @@ export function uniformUpdater(){
         const filter = (interpPixels && !isTimeVol) ? THREE.LinearFilter : THREE.NearestFilter
         const lonSpanRad = Math.abs((lonBounds[1] ?? Math.PI) - (lonBounds[0] ?? -Math.PI));
         const isGlobalLon = is360Deg || lonSpanRad >= (350 * Math.PI) / 180;
-        const shouldWrapS = (plotType === 'sphere' || plotType === 'flat') && isGlobalLon && textureArrayDepths[2] === 1;
+        const shouldWrapS = (plotType === 'sphere' || plotType === 'flat' || plotType === 'volume' || plotType === 'point-cloud') && isGlobalLon && textureArrayDepths[2] === 1;
         const wrapS = shouldWrapS ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
         let changed = false;
         for (let i = 0; i < nodes.length; i++){

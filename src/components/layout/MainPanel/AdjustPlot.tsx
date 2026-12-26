@@ -12,6 +12,7 @@ import { Input, Hider, Button, Switcher, QuickTip, QuickSelect, SelectItem } fro
 import { parseLoc, normalize, denormalize } from '@/lib/helpers';
 import { RiCloseLargeLine } from "react-icons/ri";
 import { Reprojection } from '@/components/elements/Reprojection';
+import { CentralMeridianControl } from '@/components/elements/CentralMeridianControl';
 import { FaLongArrowAltUp } from "react-icons/fa";
 import { HiAdjustmentsHorizontal } from "react-icons/hi2";
 import { resetProjection } from '@/gpu/textures/ProjectionTexture';
@@ -587,6 +588,7 @@ const GlobalOptions = () => {
             }
             <Masker/>
             {borderCompatible && plotType === 'flat' && <Reprojection />}
+            {borderCompatible && plotType !== 'flat' && <CentralMeridianControl compact />}
             {borderCompatible && (
                 <>
                     <SwitchField

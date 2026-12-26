@@ -106,7 +106,7 @@ data = da.squeeze().values
 fig = plt.figure(figsize=(10, 5.4), dpi=300)
 proj = ${projExpr}
 ax = fig.add_subplot(1, 1, 1, projection=proj)
-ax.set_facecolor("#d8dce2")
+ax.set_facecolor("#EBEAEA")
 ${bboxLine}
 
 pcm = ax.pcolormesh(
@@ -115,7 +115,7 @@ pcm = ax.pcolormesh(
     shading="auto",
     transform=ccrs.PlateCarree(),
 )
-ax.add_feature(cfeature.LAND, facecolor="#d8dce2", edgecolor="#333333", linewidth=0.4, zorder=3)
+ax.add_feature(cfeature.LAND, facecolor="#EBEAEA", edgecolor="#333333", linewidth=0.4, zorder=3)
 ax.coastlines(linewidth=0.5, color="#333333", zorder=4)
 ${contourBlock}
 
