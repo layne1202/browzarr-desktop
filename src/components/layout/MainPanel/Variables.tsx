@@ -4,6 +4,11 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { TbVariable } from "react-icons/tb";
 import { Loader2 } from "lucide-react";
 import { useGlobalStore } from '@/stores/GlobalStore';
+import { usePlotStore } from '@/stores/PlotStore';
+import { useZarrStore } from '@/stores/ZarrStore';
+import { useAnalysisStore } from '@/stores/AnalysisStore';
+import { useColormapStore } from '@/stores/ColormapStore';
+import { clearProjectionData } from '@/gpu/textures/ProjectionTexture';
 import { useShallow } from "zustand/shallow";
 import { Separator } from "@/components/ui/separator";
 import { GetDimInfo } from "@/lib/helpers";
@@ -49,7 +54,18 @@ const Variables = () => {
   const [selectedVar, setSelectedVar] = useState<string | null>(null);
   const [isLoadingVar, setIsLoadingVar] = useState<string | null>(null);
   const activeRequest = useRef<string | null>(null);
+  const quickPlotGuard = useRef<string | null>(null);
+  const lastClickRef = useRef<{ val: string; ts: number }>({ val: '', ts: 0 });
+  const openMetaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isInteractingWithMeta = useRef(false);
+
+  const clearOpenMetaTimer = () => {
+    if (openMetaTimerRef.current) {
+      clearTimeout(openMetaTimerRef.current);
+      openMetaTimerRef.current = null;
+    }
+  };
+  useEffect(() => () => clearOpenMetaTimer(), []);
   const [meta, setMeta] = useState<any>(null);
   const [query, setQuery] = useState("");
   // root *open by default* (collapsible but starts open)
@@ -115,10 +131,21 @@ const Variables = () => {
 
   const openMeta = () => popoverSide === "left" ? setOpenMetaPopover(true) : setShowMeta(true);
 
-  // Handle variable selection
-  const handleVariableSelect = (val: string) => {
-    if (selectedVar === val && meta?.name === val && metadata) {
+  // Handle variable selection (single-click highlights + prefetches, waits briefly for double-click before opening Meta popover)
+  const handleVariableSelect = (val: string, deferOpenMs = 0) => {
+    clearOpenMetaTimer();
+    const triggerOpen = () => {
+      if (quickPlotGuard.current === val || activeRequest.current !== val) return;
       openMeta();
+    };
+
+    if (selectedVar === val && meta?.name === val && metadata) {
+      activeRequest.current = val;
+      if (deferOpenMs > 0) {
+        openMetaTimerRef.current = setTimeout(triggerOpen, deferOpenMs);
+      } else {
+        openMeta();
+      }
       return;
     }
 
@@ -127,9 +154,10 @@ const Variables = () => {
     setMeta(null);
     setMetadata(null);
     activeRequest.current = val;
+    const clickStartedAt = Date.now();
 
     Promise.all([GetDimInfo(val), GetAttributes(val)]).then(([dimInfo, attr]) => {
-      if (activeRequest.current !== val) return;
+      if (activeRequest.current !== val || quickPlotGuard.current === val) return;
       const relevant = zMeta?.find((e: any) => e.name === val);
       if (relevant) {
         setMeta({
@@ -143,7 +171,13 @@ const Variables = () => {
       }
       setMetadata(attr);
       setIsLoadingVar(null);
-      openMeta();
+      const elapsed = Date.now() - clickStartedAt;
+      const remaining = Math.max(0, deferOpenMs - elapsed);
+      if (remaining > 0) {
+        openMetaTimerRef.current = setTimeout(triggerOpen, remaining);
+      } else {
+        triggerOpen();
+      }
     }).catch((err) => {
       if (activeRequest.current === val) {
         setIsLoadingVar(null);
@@ -152,34 +186,107 @@ const Variables = () => {
     });
   };
 
+  // Unified click handler: detects human double-clicks reliably even across async fetches & re-renders
+  const handleVariableRowClick = (val: string) => {
+    const now = Date.now();
+    if (lastClickRef.current.val === val && now - lastClickRef.current.ts < 420) {
+      lastClickRef.current = { val: '', ts: 0 };
+      clearOpenMetaTimer();
+      void handleVariableQuickPlot(val);
+      return;
+    }
+    lastClickRef.current = { val, ts: now };
+    handleVariableSelect(val, 260);
+  };
+
+  // Double-click a variable to immediately plot using default dimension & slice configuration
+  const handleVariableQuickPlot = async (val: string) => {
+    clearOpenMetaTimer();
+    if (quickPlotGuard.current === val) return;
+    const relevant: any = zMeta?.find((e: any) => e.name === val);
+    if (!relevant) return;
+    const isStringVar = /str|bytes|char|object|^\|S|^<U|^<S/i.test(String(relevant?.dtype ?? ''));
+    const shape: number[] = Array.isArray(relevant?.shape) ? relevant.shape : [];
+    const dataLength = shape.length;
+    const isProfileTable = relevant?.gridType === 'profile_table';
+
+    // Fall back to opening the details panel for unplottable vars so user sees the reason
+    if (!isProfileTable && (isStringVar || dataLength < 2)) {
+      quickPlotGuard.current = null;
+      handleVariableSelect(val, 0);
+      return;
+    }
+
+    quickPlotGuard.current = val;
+    activeRequest.current = val;
+    setSelectedVar(val);
+    setOpenMetaPopover(false);
+    setShowMeta(false);
+    setOpenVariables(false);
+
+    if (isProfileTable) {
+      usePlotStore.getState().setProfileViewer({ varName: val, active: true });
+      setIsLoadingVar(null);
+      setTimeout(() => { if (quickPlotGuard.current === val) quickPlotGuard.current = null; }, 450);
+      return;
+    }
+
+    setIsLoadingVar(val);
+    try {
+      const dimInfo =
+        selectedVar === val && meta?.name === val && meta?.dimInfo
+          ? meta.dimInfo
+          : await GetDimInfo(val);
+      if (activeRequest.current !== val) return;
+
+      const dimArrays = (dimInfo.dimArrays ?? []).map((a: ArrayLike<number>) => Array.from(a));
+      const dimNames = dimInfo.dimNames ?? [];
+      const dimUnits = (dimInfo.dimUnits ?? []).map((u: string | null) => u ?? '');
+
+      const activeStart = Math.max(0, dataLength - 3);
+      const activeLen = dataLength - activeStart;
+      const ndSlices: [number, number][] = shape.map((len, i) =>
+        i < activeStart ? [0, 1] : [0, len]
+      );
+      const axisMapping =
+        activeLen >= 3
+          ? { z: activeStart, y: activeStart + 1, x: activeStart + 2 }
+          : { z: undefined as unknown as number, y: activeStart, x: activeStart + 1 };
+
+      const { maxTextureSize, max3DTextureSize } = usePlotStore.getState();
+      const texLimit = activeLen <= 2 ? maxTextureSize : max3DTextureSize;
+      const activeSizes = shape.slice(activeStart);
+      const texDepths = activeSizes.map((s) => Math.max(1, Math.ceil(s / Math.max(1, texLimit))));
+
+      const gs = useGlobalStore.getState();
+      gs.setDimArrays(dimArrays);
+      gs.setDimNames(dimNames);
+      gs.setDimUnits(dimUnits);
+      useZarrStore.setState({ ndSlices, axisMapping });
+      useGlobalStore.setState({ bivariate: false, variable2: undefined });
+      useColormapStore.setState({ bivariateSelection: 0 });
+      useAnalysisStore.setState({ analysisMode: false, analysisDim: null });
+      gs.setTextureArrayDepths(texDepths.length === 3 ? texDepths : [1, ...texDepths]);
+      gs.setVariable(val);
+      clearProjectionData();
+      useZarrStore.getState().ReFetch();
+    } catch (err) {
+      console.error("Failed to quick-plot variable:", err);
+      quickPlotGuard.current = null;
+      handleVariableSelect(val, 0);
+    } finally {
+      if (activeRequest.current === val) setIsLoadingVar(null);
+      setTimeout(() => { if (quickPlotGuard.current === val) quickPlotGuard.current = null; }, 450);
+    }
+  };
+
   useEffect(() => {
+    clearOpenMetaTimer();
+    lastClickRef.current = { val: '', ts: 0 };
     setSelectedVar(null);
     setMeta(null);
     setMetadata(null);
   }, [initStore, setMetadata]);
-
-  // Variable item renderer (keeps separator between variables in same group)
-  const VariableItem = ({ val, idx, arrayLength }: { val: string; idx: number; arrayLength: number }) => {
-    const variableName = val.split('/').pop() || val;
-    const isLastItem = idx === arrayLength - 1;
-
-    return (
-      <React.Fragment key={val}>
-        <div
-          className={`cursor-pointer pl-2 py-1 text-sm rounded flex items-center justify-between transition-colors ${
-            selectedVar === val 
-              ? "bg-primary text-primary-foreground" 
-              : "hover:bg-muted"
-          }`}
-          onClick={() => handleVariableSelect(val)}
-        >
-          <span>{variableName}</span>
-          {isLoadingVar === val && <Loader2 className="w-4 h-4 animate-spin mr-2" />}
-        </div>
-        {!isLastItem && <Separator className="my-1" />}
-      </React.Fragment>
-    );
-  };
 
   // render a subtree inside an Accordion (ensures AccordionItem children are direct children of an Accordion)
   const renderSubtreeAccordion = (subtree: any, basePath = "") => {
@@ -195,18 +302,30 @@ const Variables = () => {
         onValueChange={setOpenAccordionItems}
         className="w-full"
       >
-        {/* variables at this level */}
+        {/* variables at this level (inlined to preserve DOM node identity across clicks so dblclick never drops) */}
         {variableEntries.length > 0 && (
           <div className="px-1">
             {variableEntries.map(([name], idx) => {
               const varPath = basePath ? `${basePath}/${name}` : name;
+              const variableName = varPath.split('/').pop() || varPath;
+              const isLastItem = idx === variableEntries.length - 1;
               return (
-                <VariableItem
-                  key={varPath}
-                  val={varPath}
-                  idx={idx}
-                  arrayLength={variableEntries.length}
-                />
+                <React.Fragment key={varPath}>
+                  <div
+                    className={`cursor-pointer pl-2 py-1 text-sm rounded flex items-center justify-between transition-colors select-none ${
+                      selectedVar === varPath
+                        ? "bg-primary text-primary-foreground"
+                        : "hover:bg-muted"
+                    }`}
+                    title={t.plot === '绘图' ? '单击查看配置，双击按默认配置直接绘图' : 'Click to configure, double-click to plot with defaults'}
+                    onClick={() => handleVariableRowClick(varPath)}
+                    onDoubleClick={() => void handleVariableQuickPlot(varPath)}
+                  >
+                    <span>{variableName}</span>
+                    {isLoadingVar === varPath && <Loader2 className="w-4 h-4 animate-spin mr-2" />}
+                  </div>
+                  {!isLastItem && <Separator className="my-1" />}
+                </React.Fragment>
               );
             })}
           </div>

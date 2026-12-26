@@ -34,7 +34,7 @@ export const UpdateModal: React.FC = () => {
   const [progress, setProgress] = useState({ pct: 0, recv: 0, total: 0 });
   const [errorMsg, setErrorMsg] = useState("");
 
-  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.10.9";
+  const appVer = process.env.NEXT_PUBLIC_APP_VERSION || "0.11.0";
 
   const runCheck = useCallback(async () => {
     setPhase("checking");

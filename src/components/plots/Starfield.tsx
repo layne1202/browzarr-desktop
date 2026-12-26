@@ -313,7 +313,7 @@ export const Starfield: React.FC = () => {
       // - Latitude scales linearly within [vSpan/2, 1 - vSpan/2] so poles never clamp abruptly.
       const lon = Math.atan2(dir.z, dir.x);
       const lat = Math.asin(Math.max(-1, Math.min(1, dir.y)));
-      const uCenter = 0.5 - lon / (Math.PI * 2);
+      const uCenter = 0.5 + lon / (Math.PI * 2);
       const vCenter = 0.5 + (lat / Math.PI) * (1 - vSpan);
       const uOffset = ((uCenter - uSpan / 2) % 1 + 1) % 1;
       const vOffset = Math.max(0, Math.min(1 - vSpan, vCenter - vSpan / 2));
